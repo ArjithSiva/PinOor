@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinOor — 02 Night Ops</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Catamaran:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="no-topbar">
+    <div class="no-brand">
+      <span class="no-brand__name">PinOor</span>
+      <span class="no-brand__meta" id="no-sample-label">Sample feed · Chennai</span>
+    </div>
+
+    <div class="no-search-wrap">
+      <input type="search" id="no-search" class="no-search" aria-label="Search street, ward, or ID">
+    </div>
+
+    <div class="no-counts tabular" id="no-counts" aria-label="Filtered issue counts"></div>
+
+    <div class="no-topbar-actions">
+      <button type="button" class="no-ctrl-btn" data-action="toggle-lang" id="no-lang-btn">தமிழ்</button>
+      <button type="button" class="no-ctrl-btn" data-action="toggle-theme" id="no-theme-btn" aria-label="Toggle theme"></button>
+      <button type="button" class="btn btn--accent no-report-btn" data-action="report-issue" id="no-report-btn"></button>
+    </div>
+  </header>
+
+  <div id="no-state-banner"></div>
+
+  <div class="no-workspace">
+    <main class="no-map-pane" id="no-map-pane">
+      <div id="map" class="no-map" aria-label="Chennai control room map"></div>
+      <div id="no-map-overlay" class="no-map-overlay"></div>
+      <div class="no-legend-bar" id="no-legend-bar"></div>
+    </main>
+
+    <aside class="no-feed-pane" id="no-feed-pane" aria-label="Incident feed and detail">
+      <div class="no-pane-tabs" role="tablist">
+        <button type="button" role="tab" class="no-tab is-active" id="no-tab-feed" data-pane="feed">Feed</button>
+        <button type="button" role="tab" class="no-tab" id="no-tab-detail" data-pane="detail">Detail</button>
+      </div>
+      <div class="no-filters-row" id="no-filters-row"></div>
+      <div class="no-feed-body" id="no-feed-body"></div>
+      <div class="no-detail-body" id="no-detail-body" hidden></div>
+    </aside>
+  </div>
+
+  <nav class="no-mobile-nav" aria-label="Mobile view switch">
+    <button type="button" class="no-mob-btn is-active" data-mob="map" id="no-mob-map">Map</button>
+    <button type="button" class="no-mob-btn" data-mob="feed" id="no-mob-feed">Feed</button>
+    <button type="button" class="no-mob-btn" data-mob="detail" id="no-mob-detail">Detail</button>
+  </nav>
+
+  <div id="no-mockup-bar"></div>
+  <div id="no-toast" class="report-toast" hidden role="status"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="../shared/icons.js"></script>
+  <script src="../shared/data.js"></script>
+  <script src="../shared/pins.js"></script>
+  <script src="../shared/engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

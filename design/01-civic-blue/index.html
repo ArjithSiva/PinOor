@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinOor — 01 Civic Blue</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anek+Tamil:wght@500;600;700&family=Hind+Madurai:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="cb-shell">
+    <aside class="cb-rail" id="cb-rail" aria-label="Issue filters and details">
+      <header class="cb-header">
+        <div class="cb-brand-row">
+          <div class="cb-brand">
+            <span class="cb-brand__name">PinOor</span>
+            <span class="cb-brand__sub">Chennai</span>
+          </div>
+          <div class="cb-header-actions">
+            <button type="button" class="cb-icon-btn" data-action="toggle-lang" id="cb-lang-btn" aria-label="Switch language">தமிழ்</button>
+            <button type="button" class="cb-icon-btn" data-action="toggle-theme" id="cb-theme-btn" aria-label="Toggle light or dark mode"></button>
+          </div>
+        </div>
+        <div id="cb-legend-strip" class="cb-legend-strip" aria-label="Status ring legend"></div>
+      </header>
+
+      <div id="cb-state-banner"></div>
+
+      <div class="cb-rail-body" id="cb-rail-body">
+        <section id="cb-controls-view"></section>
+        <section id="cb-detail-view" hidden></section>
+      </div>
+
+      <footer class="cb-rail-footer">
+        <button type="button" class="btn btn--primary cb-report-btn" data-action="report-issue" id="cb-report-btn"></button>
+      </footer>
+    </aside>
+
+    <main class="cb-map-pane">
+      <div id="map" class="cb-map" aria-label="Chennai civic issues map"></div>
+      <div id="cb-map-overlay" class="cb-map-overlay"></div>
+      <button type="button" class="cb-sheet-toggle" id="cb-sheet-toggle" aria-expanded="true" aria-controls="cb-rail">Issues</button>
+    </main>
+  </div>
+
+  <div id="cb-mockup-bar"></div>
+  <div id="cb-toast" class="report-toast" hidden role="status"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="../shared/icons.js"></script>
+  <script src="../shared/data.js"></script>
+  <script src="../shared/pins.js"></script>
+  <script src="../shared/engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

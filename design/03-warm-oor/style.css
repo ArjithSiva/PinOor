@@ -1,0 +1,418 @@
+/* Concept 3: Warm Oor
+ * Fonts: Baloo Thambi 2 (headings) / Mukta Malar (body)
+ * Palette: Primary #8C3B2A (terracotta) and Accent #2F5D50 (deep pine)
+ * strictly for chrome/rules/buttons/active tabs — never status badges or pins.
+ * Dark mode #1C1714 with lightened non-status tokens verified for >= 4.5:1 contrast.
+ * Memorable element: tactile noticeboard stack using crisp 1px rules & offset border framing.
+ */
+
+:root {
+  --font-head: 'Baloo Thambi 2', sans-serif;
+  --font-body: 'Mukta Malar', sans-serif;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --fs-h2: 21px;
+  --radius-sm: 4px;
+
+  --bg: #FBF7F0;
+  --surface: #FFFDF9;
+  --surface-alt: #F3ECE0;
+  --text: #231C18;
+  --text-muted: #5A4A42;
+  --border: #D8CBB8;
+  --border-strong: #8B7765;
+
+  /* Strictly chrome/buttons/active tabs */
+  --primary: #8C3B2A;
+  --primary-fg: #FFFFFF;
+  --accent: #2F5D50;
+  --accent-text: #2F5D50;
+  --accent-fg: #FFFFFF;
+  --focus-ring: #2F5D50;
+
+  --tile-fallback: #EDE4D6;
+  --tile-light-filter: sepia(16%) saturate(85%) brightness(100%);
+  --attr-bg: rgba(255, 253, 249, 0.94);
+  --attr-fg: #231C18;
+  --attr-link: #8C3B2A;
+}
+
+[data-theme="dark"] {
+  --bg: #1C1714;
+  --surface: #251F1B;
+  --surface-alt: #312923;
+  --text: #F7EFE6;
+  --text-muted: #D5C6B8;
+  --border: #4A3E35;
+  --border-strong: #7B6A5C;
+
+  /* Lightened non-status chrome tokens for >= 4.5:1 contrast on #1C1714 / #251F1B */
+  --primary: #E0917B;
+  --primary-fg: #1C1714;
+  --accent: #8AB8A8;
+  --accent-text: #9AC6B7;
+  --accent-fg: #13211D;
+  --focus-ring: #E0917B;
+
+  --tile-fallback: #2A231E;
+  --tile-dark-filter: invert(100%) hue-rotate(175deg) sepia(18%) brightness(88%) contrast(88%) saturate(55%);
+  --attr-bg: rgba(28, 23, 20, 0.92);
+  --attr-fg: #F7EFE6;
+  --attr-link: #E0917B;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.wo-header {
+  background: var(--surface);
+  border-bottom: 2px solid var(--primary);
+  padding: var(--sp-3) var(--sp-4);
+  z-index: 1050;
+  position: relative;
+}
+
+.wo-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+}
+
+.wo-brand {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.wo-brand__name {
+  font-family: var(--font-head);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--primary);
+}
+
+.wo-brand__sub {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.wo-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.wo-ctrl-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wo-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.wo-search {
+  min-height: 44px;
+  width: 260px;
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.wo-cats {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 2px;
+}
+
+.wo-cat-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wo-cat-btn.is-active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+
+.wo-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 430px);
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+}
+
+.wo-map-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--sp-2);
+  position: relative;
+}
+
+/* Offset border framing — tactile print feel without soft drop shadows */
+.wo-map-frame {
+  flex: 1;
+  min-height: 260px;
+  position: relative;
+  border: 1.5px solid var(--border-strong);
+  background: var(--tile-fallback);
+}
+
+.wo-map {
+  width: 100%;
+  height: 100%;
+}
+
+.wo-map-overlay {
+  position: absolute;
+  top: 12px;
+  left: 56px;
+  right: 12px;
+  z-index: 600;
+  pointer-events: none;
+}
+
+.wo-map-overlay .state-overlay {
+  pointer-events: auto;
+  max-width: 420px;
+}
+
+.wo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wo-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.wo-legend-chip svg {
+  width: 16px;
+  height: 16px;
+}
+
+.wo-board {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.wo-board-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-4);
+}
+
+.wo-board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  border-bottom: 1.5px solid var(--border-strong);
+}
+
+.wo-board-head h2 {
+  font-family: var(--font-head);
+  font-size: 20px;
+  margin: 0;
+}
+
+.wo-filter-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--sp-3);
+}
+
+.wo-notice-stack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+/* Memorable element: crisp 1px ruled notice with hard offset border framing */
+.wo-notice-btn {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 12px 14px;
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--accent);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.wo-notice-btn:hover {
+  background: var(--surface-alt);
+}
+
+.wo-notice-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wo-notice-title {
+  font-family: var(--font-head);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.wo-notice-meta {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.wo-notice-votes {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.wo-sheet-toggle {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .wo-search {
+    width: 100%;
+  }
+
+  .wo-report-btn span {
+    display: none;
+  }
+
+  .wo-shell {
+    grid-template-columns: 1fr;
+    padding: 0;
+    gap: 0;
+    position: relative;
+  }
+
+  .wo-map-frame {
+    border: 0;
+  }
+
+  .wo-legend {
+    border-left: 0;
+    border-right: 0;
+  }
+
+  .wo-board {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 58vh;
+    z-index: 1005;
+    border-left: 0;
+    border-right: 0;
+    border-top: 2px solid var(--primary);
+  }
+
+  .wo-board.is-collapsed {
+    display: none;
+  }
+
+  .wo-sheet-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 1006;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1.5px solid var(--primary);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+  }
+
+  .wo-map-overlay {
+    left: 12px;
+    top: 64px;
+  }
+}

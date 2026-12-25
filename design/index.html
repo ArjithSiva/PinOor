@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinOor — Stage 1 Design Concepts</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Anek+Tamil:wght@500;600;700&family=Hind+Madurai:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #F4F5F7;
+      --surface: #FFFFFF;
+      --text: #0F172A;
+      --muted: #475569;
+      --border: #CBD5E1;
+      --accent: #1E3A8A;
+      --accent-fg: #FFFFFF;
+      --shortlist: #0E7490;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Hind Madurai', sans-serif;
+      font-size: 16px;
+      line-height: 1.55;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .title h1 {
+      margin: 0;
+      font-family: 'Anek Tamil', sans-serif;
+      font-size: 24px;
+      line-height: 1.2;
+    }
+    .title p {
+      margin: 2px 0 0 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .seg button {
+      min-height: 44px;
+      padding: 0 14px;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg button + button {
+      border-left: 1px solid var(--border);
+    }
+    .seg button.is-active {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+    main {
+      padding: 24px;
+      max-width: 1520px;
+      margin: 0 auto;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 24px;
+    }
+    .grid.is-compare {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    @media (max-width: 900px) {
+      .grid.is-compare {
+        grid-template-columns: 1fr;
+      }
+      main {
+        padding: 16px;
+      }
+      .grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .card.is-shortlisted {
+      border-color: var(--shortlist);
+      border-width: 2px;
+    }
+    .card-head {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font-family: 'Anek Tamil', sans-serif;
+      font-size: 19px;
+      line-height: 1.25;
+    }
+    .card-meta {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .card-swatches {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 3px;
+      border: 1px solid rgba(15, 23, 42, 0.25);
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      background: #F8FAFC;
+      align-items: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn.is-active {
+      background: var(--shortlist);
+      color: #FFFFFF;
+      border-color: var(--shortlist);
+    }
+    .preview-shell {
+      position: relative;
+      background: #E2E8F0;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      overflow: hidden;
+      padding: 12px;
+    }
+    .preview-viewport {
+      position: relative;
+      overflow: hidden;
+      background: #FFFFFF;
+      border: 1px solid #94A3B8;
+    }
+    .preview-viewport iframe {
+      border: 0;
+      transform-origin: 0 0;
+      display: block;
+    }
+    .preview-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: #F1F5F9;
+      color: var(--text);
+      padding: 16px;
+      text-align: center;
+      font-size: 14px;
+    }
+    .note {
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    :focus-visible {
+      outline: 2.5px solid #0E7490;
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <h1>PinOor — Stage 1 Design Concepts</h1>
+      <p>Batch 1 (Concepts 1–3) · Sample data — not official records</p>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="Theme">
+        <button type="button" data-theme-set="light" class="is-active">Light</button>
+        <button type="button" data-theme-set="dark">Dark</button>
+      </div>
+      <div class="seg" role="group" aria-label="Viewport">
+        <button type="button" data-vp-set="1440" class="is-active">1440px</button>
+        <button type="button" data-vp-set="375">375px</button>
+      </div>
+      <div class="seg" role="group" aria-label="Language">
+        <button type="button" data-lang-set="en" class="is-active">EN</button>
+        <button type="button" data-lang-set="ta">தமிழ்</button>
+      </div>
+      <div class="seg" role="group" aria-label="View mode">
+        <button type="button" data-mode-set="grid" class="is-active">Grid</button>
+        <button type="button" data-mode-set="compare">Compare (2)</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="grid" class="grid"></div>
+    <p class="note">
+      Previews load on demand (or when scrolled into view) to avoid hitting OpenStreetMap tile rate limits with multiple simultaneous maps. Use “Open full” to test pins, clustering, detail view, upvote, confirm, and appeal states interactively.
+    </p>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const CONCEPTS = [
+        {
+          id: '01-civic-blue',
+          name: '01 Civic Blue',
+          fonts: 'Anek Tamil / Hind Madurai',
+          desc: 'Hairline-ruled civic side rail with integrated status-ring legend strip. Bottom sheet on mobile.',
+          colors: ['#1E3A8A', '#0E7490', '#F8FAFC', '#0F172A'],
+          url: './01-civic-blue/index.html'
+        },
+        {
+          id: '02-night-ops',
+          name: '02 Night Ops',
+          fonts: 'Catamaran only (tabular figures)',
+          desc: 'Control-room layout with calm sample incident feed synced to map pins. Tabbed mobile view.',
+          colors: ['#0D1B2A', '#4CC9F0', '#0369A1', '#F1F5F9'],
+          url: './02-night-ops/index.html'
+        },
+        {
+          id: '03-warm-oor',
+          name: '03 Warm Oor',
+          fonts: 'Baloo Thambi 2 / Mukta Malar',
+          desc: 'Tactile neighbourhood noticeboard with crisp 1px rules and warm paper/espresso palettes.',
+          colors: ['#8C3B2A', '#2F5D50', '#FBF7F0', '#1C1714'],
+          url: './03-warm-oor/index.html'
+        }
+      ];
+
+      let theme = 'light';
+      let vp = '1440';
+      let lang = 'en';
+      let mode = 'grid';
+      const loaded = new Set(['01-civic-blue']); // load first concept initially to stay gentle on OSM
+      let shortlist = new Set();
+      let compareIds = new Set(['01-civic-blue', '02-night-ops']);
+
+      try {
+        const saved = JSON.parse(localStorage.getItem('pinoor_shortlist') || '[]');
+        if (Array.isArray(saved)) shortlist = new Set(saved);
+      } catch (_) {}
+
+      const grid = document.getElementById('grid');
+
+      function saveShortlist() {
+        try { localStorage.setItem('pinoor_shortlist', JSON.stringify(Array.from(shortlist))); } catch (_) {}
+      }
+
+      function computeIframeMetrics() {
+        const isMobile = vp === '375';
+        if (isMobile) {
+          return { rawW: 375, rawH: 720, scale: 0.62 };
+        }
+        return { rawW: 1440, rawH: 860, scale: mode === 'compare' ? 0.46 : 0.30 };
+      }
+
+      function buildUrl(baseUrl) {
+        return `${baseUrl}?theme=${theme}&lang=${lang}`;
+      }
+
+      function render() {
+        grid.classList.toggle('is-compare', mode === 'compare');
+        const list = mode === 'compare'
+          ? CONCEPTS.filter((c) => compareIds.has(c.id))
+          : CONCEPTS;
+        const m = computeIframeMetrics();
+        const boxW = Math.round(m.rawW * m.scale);
+        const boxH = Math.round(m.rawH * m.scale);
+
+        grid.innerHTML = list.map((c) => {
+          const isShort = shortlist.has(c.id);
+          const isComp = compareIds.has(c.id);
+          const isLoaded = loaded.has(c.id);
+          const fullUrl = buildUrl(c.url);
+          return `
+            <article class="card ${isShort ? 'is-shortlisted' : ''}" data-concept="${c.id}">
+              <div class="card-head">
+                <div>
+                  <h2>${c.name}</h2>
+                  <div class="card-meta">${c.fonts}</div>
+                  <div class="card-meta">${c.desc}</div>
+                  <div class="card-swatches" aria-label="Palette swatches">
+                    ${c.colors.map((hex) => `<span class="swatch" style="background:${hex}" title="${hex}"></span>`).join('')}
+                  </div>
+                </div>
+              </div>
+              <div class="preview-shell">
+                <div class="preview-viewport" style="width:${boxW}px;height:${boxH}px;">
+                  ${isLoaded
+                    ? `<iframe loading="lazy" src="${fullUrl}" title="${c.name} live preview" style="width:${m.rawW}px;height:${m.rawH}px;transform:scale(${m.scale});"></iframe>`
+                    : `<div class="preview-placeholder">
+                        <span>Live preview paused to reduce map tile requests.</span>
+                        <button type="button" class="btn" data-load="${c.id}">Load live preview</button>
+                      </div>`}
+                </div>
+              </div>
+              <div class="card-actions">
+                <a class="btn" href="${fullUrl}" target="_blank" rel="noopener">Open full</a>
+                <a class="btn" href="${fullUrl}&detail=PIN-1043" target="_blank" rel="noopener">Detail view</a>
+                <button type="button" class="btn ${isShort ? 'is-active' : ''}" data-shortlist="${c.id}" aria-pressed="${isShort}">${isShort ? 'Shortlisted' : 'Shortlist'}</button>
+                <button type="button" class="btn ${isComp ? 'is-active' : ''}" data-compare="${c.id}" aria-pressed="${isComp}">Compare</button>
+              </div>
+            </article>`;
+        }).join('');
+      }
+
+      document.addEventListener('click', (e) => {
+        const th = e.target.closest('[data-theme-set]');
+        if (th) {
+          theme = th.getAttribute('data-theme-set');
+          document.querySelectorAll('[data-theme-set]').forEach((b) => b.classList.toggle('is-active', b === th));
+          render();
+          return;
+        }
+        const vpb = e.target.closest('[data-vp-set]');
+        if (vpb) {
+          vp = vpb.getAttribute('data-vp-set');
+          document.querySelectorAll('[data-vp-set]').forEach((b) => b.classList.toggle('is-active', b === vpb));
+          render();
+          return;
+        }
+        const lb = e.target.closest('[data-lang-set]');
+        if (lb) {
+          lang = lb.getAttribute('data-lang-set');
+          document.querySelectorAll('[data-lang-set]').forEach((b) => b.classList.toggle('is-active', b === lb));
+          render();
+          return;
+        }
+        const mb = e.target.closest('[data-mode-set]');
+        if (mb) {
+          mode = mb.getAttribute('data-mode-set');
+          document.querySelectorAll('[data-mode-set]').forEach((b) => b.classList.toggle('is-active', b === mb));
+          render();
+          return;
+        }
+        const loadBtn = e.target.closest('[data-load]');
+        if (loadBtn) {
+          loaded.add(loadBtn.getAttribute('data-load'));
+          render();
+          return;
+        }
+        const shBtn = e.target.closest('[data-shortlist]');
+        if (shBtn) {
+          const id = shBtn.getAttribute('data-shortlist');
+          if (shortlist.has(id)) shortlist.delete(id);
+          else shortlist.add(id);
+          saveShortlist();
+          render();
+          return;
+        }
+        const cmpBtn = e.target.closest('[data-compare]');
+        if (cmpBtn) {
+          const id = cmpBtn.getAttribute('data-compare');
+          if (compareIds.has(id) && compareIds.size > 1) {
+            compareIds.delete(id);
+          } else {
+            if (compareIds.size >= 2) {
+              const first = compareIds.values().next().value;
+              compareIds.delete(first);
+            }
+            compareIds.add(id);
+          }
+          render();
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

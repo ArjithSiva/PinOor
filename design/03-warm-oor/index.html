@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinOor — 03 Warm Oor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+Thambi+2:wght@500;600;700&family=Mukta+Malar:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="../shared/base.css">
+  <link rel="stylesheet" href="../shared/components.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="wo-header">
+    <div class="wo-header-top">
+      <div class="wo-brand">
+        <span class="wo-brand__name">PinOor</span>
+        <span class="wo-brand__sub" id="wo-subtitle">Neighbourhood board · Chennai</span>
+      </div>
+
+      <div class="wo-actions">
+        <button type="button" class="wo-ctrl-btn" data-action="toggle-lang" id="wo-lang-btn">தமிழ்</button>
+        <button type="button" class="wo-ctrl-btn" data-action="toggle-theme" id="wo-theme-btn" aria-label="Toggle theme"></button>
+        <button type="button" class="btn btn--primary wo-report-btn" data-action="report-issue" id="wo-report-btn"></button>
+      </div>
+    </div>
+
+    <div class="wo-toolbar">
+      <input type="search" id="wo-search" class="wo-search" aria-label="Search street, ward, or ID">
+      <div class="wo-cats" id="wo-cats" role="group" aria-label="Category filter"></div>
+    </div>
+  </header>
+
+  <div id="wo-state-banner"></div>
+
+  <div class="wo-shell">
+    <main class="wo-map-pane">
+      <div class="wo-map-frame">
+        <div id="map" class="wo-map" aria-label="Chennai neighbourhood map"></div>
+        <div id="wo-map-overlay" class="wo-map-overlay"></div>
+      </div>
+      <div class="wo-legend" id="wo-legend"></div>
+      <button type="button" class="wo-sheet-toggle" id="wo-sheet-toggle" aria-controls="wo-board">Board</button>
+    </main>
+
+    <aside class="wo-board" id="wo-board" aria-label="Neighbourhood noticeboard">
+      <div class="wo-board-scroll" id="wo-board-scroll"></div>
+    </aside>
+  </div>
+
+  <div id="wo-mockup-bar"></div>
+  <div id="wo-toast" class="report-toast" hidden role="status"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="../shared/icons.js"></script>
+  <script src="../shared/data.js"></script>
+  <script src="../shared/pins.js"></script>
+  <script src="../shared/engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
