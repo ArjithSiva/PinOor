@@ -5,6 +5,7 @@ import type { Messages } from '@/i18n/messages';
 import { getStatusLabel } from '@/lib/pins';
 import { searchSouthChennaiWards } from '@/lib/wardLookup';
 import { SOUTH_CHENNAI_WARDS } from '@/data/southChennaiWards';
+import { searchDirectCivicServices } from '@/data/officialPortals';
 import {
   Command,
   CommandCollection,
@@ -26,8 +27,9 @@ interface JumpOption {
   value: string;
   label: string;
   subtitle?: string;
-  kind: 'complaint' | 'ward' | 'action';
+  kind: 'complaint' | 'ward' | 'action' | 'service';
   actionKey?: 'report' | 'drafts' | 'portals';
+  url?: string;
 }
 
 interface JumpGroup {
@@ -136,7 +138,24 @@ export function JumpCommandPalette({
       kind: 'ward'
     }));
 
+    const serviceItems: JumpOption[] = searchDirectCivicServices(query)
+      .slice(0, q ? 8 : 5)
+      .map((svc) => ({
+        id: `svc-${svc.id}`,
+        value: `${svc.title.en} ${svc.title.ta} ${svc.agency} ${svc.keywords.join(' ')}`,
+        label: svc.title[locale],
+        subtitle: `${svc.agency} · ${svc.subtitle[locale]}`,
+        kind: 'service' as const,
+        url: svc.url
+      }));
+
     const result: JumpGroup[] = [];
+    if (serviceItems.length) {
+      result.push({
+        value: locale === 'ta' ? 'நேரடி அரசு சேவைகள்' : 'Direct Official Services',
+        items: serviceItems
+      });
+    }
     if (actionItems.length) result.push({ value: 'Actions', items: actionItems });
     if (complaintItems.length) result.push({ value: 'Complaints', items: complaintItems });
     if (wardItems.length) result.push({ value: 'Wards', items: wardItems });
@@ -145,7 +164,9 @@ export function JumpCommandPalette({
 
   const handleSelect = (item: JumpOption) => {
     onOpenChange(false);
-    if (item.kind === 'complaint') {
+    if (item.kind === 'service' && item.url) {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+    } else if (item.kind === 'complaint') {
       onSelectComplaint(item.id);
     } else if (item.kind === 'ward') {
       const wardOnly = item.label.split('·')[0].trim();
@@ -190,7 +211,7 @@ export function JumpCommandPalette({
                             <MapPin size={16} strokeWidth={1.75} className="shrink-0 opacity-75" />
                           ) : item.actionKey === 'drafts' ? (
                             <FileText size={16} strokeWidth={1.75} className="shrink-0 opacity-75" />
-                          ) : item.actionKey === 'portals' ? (
+                          ) : item.kind === 'service' || item.actionKey === 'portals' ? (
                             <ExternalLink size={16} strokeWidth={1.75} className="shrink-0 opacity-75" />
                           ) : (
                             <Plus size={16} strokeWidth={1.75} className="shrink-0 opacity-75" />

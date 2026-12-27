@@ -2,12 +2,18 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { Complaint, Locale, ThemeMode, ViewState } from '@/types/domain';
-import { createClusterSvg, createPinSvg, getPinDimensions } from '@/lib/pins';
+import { createClusterSvg, createPinSvg, createReportPinSvg, getPinDimensions } from '@/lib/pins';
 import {
   getPaddedWardBounds,
   SOUTH_CHENNAI_CORRIDOR_BOUNDS,
   SOUTH_CHENNAI_WARDS
 } from '@/data/southChennaiWards';
+
+export interface UserLocationFix {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+}
 
 interface ChennaiMapProps {
   complaints: Complaint[];
@@ -15,6 +21,8 @@ interface ChennaiMapProps {
   activeWardId?: string | null;
   viewMode?: 'ward' | 'city';
   resetViewSignal?: number;
+  userLocation?: UserLocationFix | null;
+  focusUserSignal?: number;
   theme: ThemeMode;
   locale: Locale;
   viewState: ViewState;
@@ -23,16 +31,6 @@ interface ChennaiMapProps {
   reportPin?: { lat: number; lng: number } | null;
   pickingPin?: boolean;
   onPickPin?: (lat: number, lng: number) => void;
-}
-
-function createReportTargetSvg(dark: boolean): string {
-  const accent = dark ? '#4CC9F0' : '#0369A1';
-  const fill = dark ? '#0D1B2A' : '#FFFFFF';
-  return `<svg class="pinor-pin-svg" width="44" height="44" viewBox="0 0 44 44" role="img" aria-label="Report pin location">
-    <circle cx="22" cy="22" r="14" fill="${fill}" fill-opacity="0.92" stroke="${accent}" stroke-width="2.5"/>
-    <circle cx="22" cy="22" r="4.2" fill="${accent}"/>
-    <path d="M22 3v7M22 34v7M3 22h7M34 22h7" stroke="${accent}" stroke-width="1.75" stroke-linecap="round"/>
-  </svg>`;
 }
 
 type ClusterNode =
@@ -54,6 +52,8 @@ export function ChennaiMap({
   activeWardId = null,
   viewMode = 'city',
   resetViewSignal = 0,
+  userLocation = null,
+  focusUserSignal = 0,
   theme,
   locale,
   viewState,
@@ -67,6 +67,7 @@ export function ChennaiMap({
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
   const wardLayerRef = useRef<L.LayerGroup | null>(null);
+  const userLayerRef = useRef<L.LayerGroup | null>(null);
   const reportMarkerRef = useRef<L.Marker | null>(null);
   const onSelectRef = useRef(onSelectIssue);
   const onSelectWardRef = useRef(onSelectWard);
@@ -208,9 +209,11 @@ export function ChennaiMap({
     }).addTo(map);
 
     const wardLayer = L.layerGroup().addTo(map);
+    const userLayer = L.layerGroup().addTo(map);
     const layer = L.layerGroup().addTo(map);
     mapRef.current = map;
     wardLayerRef.current = wardLayer;
+    userLayerRef.current = userLayer;
     layerRef.current = layer;
 
     syncMinZoom();
@@ -241,6 +244,7 @@ export function ChennaiMap({
       reportMarkerRef.current?.remove();
       reportMarkerRef.current = null;
       wardLayerRef.current = null;
+      userLayerRef.current = null;
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -305,10 +309,22 @@ export function ChennaiMap({
     }
   }, [activeWardId, viewMode]);
 
-  // Reset camera smoothly back to Velachery–Pallikaranai–Perumbakkam corridor
+  // Reset camera smoothly back to locked ward boundary (or South Chennai corridor in city view)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || resetViewSignal === 0) return;
+    if (viewMode === 'ward' && activeWardId) {
+      const ward = SOUTH_CHENNAI_WARDS.find((w) => w.id === activeWardId);
+      if (ward) {
+        const bounds = L.latLngBounds(ward.polygon.map(([lng, lat]) => [lat, lng] as [number, number]));
+        if (prefersReducedMotion()) {
+          map.fitBounds(bounds, { padding: [36, 36], animate: false });
+        } else {
+          map.flyToBounds(bounds, { padding: [36, 36], duration: 0.45 });
+        }
+        return;
+      }
+    }
     if (prefersReducedMotion()) {
       map.fitBounds(SOUTH_CHENNAI_CORRIDOR_BOUNDS, { padding: [24, 24], animate: false });
     } else {
@@ -316,12 +332,56 @@ export function ChennaiMap({
     }
   }, [resetViewSignal]);
 
+  // Render crisp blue live-location dot + soft GPS accuracy circle
+  useEffect(() => {
+    const map = mapRef.current;
+    const userLayer = userLayerRef.current;
+    if (!map || !userLayer) return;
+    userLayer.clearLayers();
+    if (!userLocation) return;
+
+    const acc = typeof userLocation.accuracy === 'number' && userLocation.accuracy > 0
+      ? Math.min(userLocation.accuracy, 1500)
+      : 45;
+
+    L.circle([userLocation.lat, userLocation.lng], {
+      radius: acc,
+      color: '#2563EB',
+      weight: 1,
+      opacity: 0.45,
+      fillColor: '#3B82F6',
+      fillOpacity: 0.14,
+      interactive: false
+    }).addTo(userLayer);
+
+    L.circleMarker([userLocation.lat, userLocation.lng], {
+      radius: 7,
+      color: '#FFFFFF',
+      weight: 2.5,
+      fillColor: '#2563EB',
+      fillOpacity: 1,
+      interactive: false
+    }).addTo(userLayer);
+  }, [userLocation?.lat, userLocation?.lng, userLocation?.accuracy]);
+
+  // Zoom tightly to exact user GPS location at street level (zoom 17-18)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || focusUserSignal === 0 || !userLocation) return;
+    const targetZoom = Math.min(18, Math.max(17, map.getMaxZoom()));
+    if (prefersReducedMotion()) {
+      map.setView([userLocation.lat, userLocation.lng], targetZoom, { animate: false });
+    } else {
+      map.flyTo([userLocation.lat, userLocation.lng], targetZoom, { duration: 0.5 });
+    }
+  }, [focusUserSignal, userLocation?.lat, userLocation?.lng]);
+
   // Re-render markers whenever filter/selection/theme/locale/state updates (no redundant invalidateSize)
   useEffect(() => {
     renderMarkers();
   }, [complaints, selectedId, theme, locale, viewState]);
 
-  // Manage draggable report target pin without animations
+  // Manage draggable civic-red report pin without animations
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -336,9 +396,9 @@ export function ChennaiMap({
 
     const icon = L.divIcon({
       className: 'pinor-div-icon',
-      html: createReportTargetSvg(theme === 'dark'),
-      iconSize: [44, 44],
-      iconAnchor: [22, 22]
+      html: createReportPinSvg(theme === 'dark'),
+      iconSize: [44, 54],
+      iconAnchor: [22, 48]
     });
 
     if (reportMarkerRef.current) {

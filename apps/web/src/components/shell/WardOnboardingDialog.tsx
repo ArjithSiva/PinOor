@@ -12,6 +12,7 @@ interface WardOnboardingDialogProps {
   onOpenChange: (open: boolean) => void;
   locale: Locale;
   onSelectWard: (wardId: string) => void;
+  onLocationDetected?: (loc: { lat: number; lng: number; accuracy?: number }) => void;
   onChooseCityView: () => void;
 }
 
@@ -54,6 +55,7 @@ export function WardOnboardingDialog({
   onOpenChange,
   locale,
   onSelectWard,
+  onLocationDetected,
   onChooseCityView
 }: WardOnboardingDialogProps) {
   const [locating, setLocating] = useState(false);
@@ -73,6 +75,11 @@ export function WardOnboardingDialog({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
+        onLocationDetected?.({
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy
+        });
         const match = lookupWardFromCoordinates(pos.coords.latitude, pos.coords.longitude);
         if (match.distanceKm <= 3.5) {
           onSelectWard(match.id);

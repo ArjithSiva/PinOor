@@ -19,6 +19,11 @@ import { FileOfficiallyCard } from '@/components/shell/FileOfficiallyCard';
 import { lookupWardFromCoordinates } from '@/lib/wardLookup';
 import { findNearbyDuplicates, formatCaptureMeta } from '@/lib/geo';
 import {
+  isExactDuplicateSubmission,
+  loadReporterProfile,
+  saveReporterProfile
+} from '@/lib/complaintService';
+import {
   compressImageFile,
   formatBytesKb,
   isPhotoRequiredCategory
@@ -117,12 +122,19 @@ export function ReportPanel({
   const [photoError, setPhotoError] = useState('');
   const [locating, setLocating] = useState(false);
   const [locError, setLocError] = useState('');
-  const [duplicateDismissed, setDuplicateDismissed] = useState(false);
+  const [duplicateConfirmed, setDuplicateConfirmed] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reporterName, setReporterName] = useState(() => loadReporterProfile().name);
+  const [reporterStreet, setReporterStreet] = useState(() => loadReporterProfile().street);
   const [errors, setErrors] = useState<string[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
 
   const [errorsRef] = useAutoAnimate<HTMLDivElement>({ duration: 150 });
   const [dupRef] = useAutoAnimate<HTMLDivElement>({ duration: 150 });
+
+  useEffect(() => {
+    saveReporterProfile({ name: reporterName, street: reporterStreet });
+  }, [reporterName, reporterStreet]);
 
   useEffect(() => {
     if (!initialValues) return;
@@ -133,11 +145,11 @@ export function ReportPanel({
     setSafetyHazard(initialValues.safetyHazard);
     setPhoto(initialValues.photo);
     setErrors([]);
-    setDuplicateDismissed(false);
+    setDuplicateConfirmed(false);
   }, [initialValues]);
 
   useEffect(() => {
-    setDuplicateDismissed(false);
+    setDuplicateConfirmed(false);
   }, [category, pin.lat, pin.lng]);
 
   const wardInfo = useMemo(
@@ -146,9 +158,17 @@ export function ReportPanel({
   );
 
   const nearbyDuplicates = useMemo(
-    () => findNearbyDuplicates(complaints, category, pin.lat, pin.lng, 50),
+    () => findNearbyDuplicates(complaints, category, pin.lat, pin.lng, 50, 15),
     [complaints, category, pin.lat, pin.lng]
   );
+
+  const exactDuplicate = useMemo(
+    () => isExactDuplicateSubmission(complaints, title, pin.lat, pin.lng),
+    [complaints, title, pin.lat, pin.lng]
+  );
+
+  const submitBlockedByDuplicate =
+    Boolean(exactDuplicate) || (nearbyDuplicates.length > 0 && !duplicateConfirmed);
 
   const categoryItems = useMemo(
     () =>
@@ -256,18 +276,39 @@ export function ReportPanel({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    if (exactDuplicate) {
+      setErrors([
+        locale === 'ta'
+          ? `இதே தலைப்பில் ${exactDuplicate.id} ஏற்கனவே உள்ளது — ஆதரவு வாக்களிக்கவும்.`
+          : `An identical issue (${exactDuplicate.id}) already exists here — upvote it instead.`
+      ]);
+      return;
+    }
+    if (nearbyDuplicates.length > 0 && !duplicateConfirmed) {
+      setErrors([
+        locale === 'ta'
+          ? 'அருகில் உள்ள புகார் நகல் இல்லை என்பதை உறுதிப்படுத்தவும் அல்லது ஆதரவு வாக்களிக்கவும்.'
+          : 'Confirm this is a separate issue at this spot, or upvote the existing pin instead.'
+      ]);
+      return;
+    }
     const validation = validateForSubmit();
     if (validation.length > 0) {
       setErrors(validation);
       return;
     }
     setErrors([]);
-
-    if (isOffline) {
-      await handleSaveDraftClick();
-      return;
+    setIsSubmitting(true);
+    try {
+      if (isOffline) {
+        await handleSaveDraftClick();
+        return;
+      }
+      onSubmitOnline(currentFormValues());
+    } finally {
+      setIsSubmitting(false);
     }
-    onSubmitOnline(currentFormValues());
   };
 
   return (
@@ -423,15 +464,15 @@ export function ReportPanel({
         </div>
       </section>
 
-      {/* 50 m same-category duplicate check */}
+      {/* Strict duplicate-pin warning & prevention (50 m same-category / 15 m any-category) */}
       <div ref={dupRef}>
-        {nearbyDuplicates.length > 0 && !duplicateDismissed ? (
+        {nearbyDuplicates.length > 0 ? (
           <section
-            role="status"
-            className="flex flex-col gap-2.5 p-3 rounded-lg border-2"
+            role="alert"
+            className="flex flex-col gap-2.5 p-3.5 rounded-xl border-2"
             style={{
               background: 'var(--surface-alt)',
-              borderColor: '#CA8A04'
+              borderColor: 'var(--status-red)'
             }}
           >
             <div className="flex items-start gap-2">
@@ -439,12 +480,20 @@ export function ReportPanel({
                 size={18}
                 strokeWidth={1.75}
                 className="shrink-0 mt-0.5"
-                style={{ color: '#CA8A04' }}
+                style={{ color: 'var(--status-red)' }}
                 aria-hidden="true"
               />
               <div>
-                <h3 className="text-sm font-bold m-0">{t.reportDuplicatesTitle}</h3>
-                <p className="text-xs m-0 mt-0.5 text-muted-foreground">{t.reportDuplicatesBody}</p>
+                <h3 className="text-[14px] font-bold m-0 text-foreground">
+                  {locale === 'ta'
+                    ? `அருகில் ஏற்கனவே புகார் உள்ளது (${nearbyDuplicates[0].distanceMeters} மீ)`
+                    : `A similar issue already exists ${nearbyDuplicates[0].distanceMeters} m away (${nearbyDuplicates[0].complaint.id})`}
+                </h3>
+                <p className="text-[13px] m-0 mt-0.5 text-muted-foreground leading-snug">
+                  {locale === 'ta'
+                    ? 'நகல் புகார் நிராகரிக்கப்படும் — ஏற்கனவே உள்ள பின்னுக்கு ஆதரவு வாக்களிக்கவும்.'
+                    : 'Submitting a duplicate will be rejected — upvote the existing pin instead.'}
+                </p>
               </div>
             </div>
 
@@ -452,9 +501,9 @@ export function ReportPanel({
               {nearbyDuplicates.map(({ complaint, distanceMeters }) => (
                 <li
                   key={complaint.id}
-                  className="p-3 rounded-md border border-border bg-card flex flex-col gap-2"
+                  className="p-3 rounded-lg border border-border bg-card flex flex-col gap-2"
                 >
-                  <div className="text-xs flex items-center justify-between gap-2 tabular">
+                  <div className="text-[12px] flex items-center justify-between gap-2 tabular">
                     <Badge variant="outline" className="font-bold">
                       {complaint.id}
                     </Badge>
@@ -463,31 +512,38 @@ export function ReportPanel({
                       {getStatusLabel(complaint.status, locale)}
                     </span>
                   </div>
-                  <div className="text-sm font-semibold leading-snug">
+                  <div className="text-[14px] font-semibold leading-snug">
                     {locale === 'ta' && complaint.titleTa ? complaint.titleTa : complaint.title}
                   </div>
                   <Button
                     type="button"
                     onClick={() => onUpvoteInstead(complaint.id)}
-                    className="min-h-[44px] px-3 text-sm font-semibold self-start active:scale-[0.98]"
+                    className="min-h-[42px] px-3.5 text-[14px] font-semibold self-start active:scale-[0.98]"
                   >
                     <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
                     <span>
-                      {t.reportUpvoteInstead} ({complaint.votes})
+                      {locale === 'ta'
+                        ? `ஏற்கனவே உள்ள பின்னுக்கு ஆதரவு (${complaint.votes})`
+                        : `Upvote existing pin instead (${complaint.votes})`}
                     </span>
                   </Button>
                 </li>
               ))}
             </ul>
 
-            <Button
-              type="button"
-              variant="link"
-              onClick={() => setDuplicateDismissed(true)}
-              className="self-start px-0 h-auto min-h-[36px] text-xs text-muted-foreground"
-            >
-              {t.reportSubmitSeparate}
-            </Button>
+            <label className="flex items-start gap-2.5 text-[13px] pt-1 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={duplicateConfirmed}
+                onChange={(e) => setDuplicateConfirmed(e.target.checked)}
+                className="w-4 h-4 mt-0.5 shrink-0 accent-[var(--accent)]"
+              />
+              <span className="text-foreground leading-snug">
+                {locale === 'ta'
+                  ? 'இது இந்த இடத்தில் உள்ள தனிப்பட்ட புகார் என்பதை உறுதிப்படுத்துகிறேன்'
+                  : 'Confirm this is a separate issue at this spot'}
+              </span>
+            </label>
           </section>
         ) : null}
       </div>
@@ -530,6 +586,48 @@ export function ReportPanel({
         />
       </Field>
 
+      {/* Optional local-only My Details for faster Guided Handoff */}
+      <section className="flex flex-col gap-2.5 p-3 rounded-xl border border-border bg-secondary/35">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-foreground">
+            {locale === 'ta' ? 'என் விவரங்கள் (விருப்பத்தேர்வு)' : 'My details (optional, stored on device)'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <Field>
+            <FieldLabel htmlFor="reporter-name" className="text-[12px]">
+              {locale === 'ta' ? 'பெயர்' : 'Name'}
+            </FieldLabel>
+            <Input
+              id="reporter-name"
+              type="text"
+              value={reporterName}
+              onChange={(e) => setReporterName(e.target.value)}
+              placeholder={locale === 'ta' ? 'உங்கள் பெயர்' : 'Your name'}
+              className="min-h-[40px] text-[14px]"
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="reporter-street" className="text-[12px]">
+              {locale === 'ta' ? 'தெரு / அடையாளம்' : 'Street / Landmark'}
+            </FieldLabel>
+            <Input
+              id="reporter-street"
+              type="text"
+              value={reporterStreet}
+              onChange={(e) => setReporterStreet(e.target.value)}
+              placeholder={locale === 'ta' ? 'அருகிலுள்ள அடையாளம்' : 'Nearby landmark'}
+              className="min-h-[40px] text-[14px]"
+            />
+          </Field>
+        </div>
+        <span className="text-[12px] text-muted-foreground">
+          {locale === 'ta'
+            ? 'GCC வாட்ஸ்அப் & நகலெடுக்கும் விவரங்களில் மட்டும் சேர்க்கப்படும்.'
+            : 'Used only to pre-fill GCC WhatsApp & copy chips. Never sent to any server.'}
+        </span>
+      </section>
+
       {/* Safety hazard toggle + live contextual File officially card */}
       <div className="flex flex-col gap-2">
         <label className="flex items-center gap-2.5 text-sm min-h-[44px] cursor-pointer select-none">
@@ -556,6 +654,9 @@ export function ReportPanel({
           description={description}
           date={new Date().toISOString().slice(0, 10)}
           locale={locale}
+          reporterName={reporterName}
+          reporterStreet={reporterStreet}
+          photoDataUrl={photo?.dataUrl}
         />
       </div>
 
@@ -671,7 +772,7 @@ export function ReportPanel({
       <div className="flex flex-wrap gap-2">
         <Button
           type="submit"
-          disabled={compressing || savingDraft}
+          disabled={compressing || savingDraft || isSubmitting || submitBlockedByDuplicate}
           className="min-h-[44px] px-4 font-semibold text-sm flex-1 active:scale-[0.98]"
           style={
             isOffline

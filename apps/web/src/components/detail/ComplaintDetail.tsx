@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
-import { AlertTriangle, Check, Clock, MapPin, Share2, ShieldAlert, Vote } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Link2, MapPin, Save, Share2, ShieldAlert, Vote } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { Complaint, Locale, ThemeMode } from '@/types/domain';
 import type { Messages } from '@/i18n/messages';
 import { CATEGORIES, createLegendRingSvg, createPinSvg, getStatusLabel } from '@/lib/pins';
+import { isOwnComplaint, loadReporterProfile } from '@/lib/complaintService';
+import { buildIssueShareUrl } from '@/lib/shareLink';
 import {
   buildWhatsAppShareUrl,
   getNonEmergencyPortal,
@@ -26,7 +28,10 @@ interface ComplaintDetailProps {
   onToggleUpvote: (id: string) => void;
   onConfirmFixed: (id: string) => void;
   onSubmitAppeal: (id: string, reason: string) => void;
+  onUpdateOfficialRef?: (id: string, ref: string) => void;
   onOpenPinGuide?: () => void;
+  isSharedPreview?: boolean;
+  onSaveShared?: () => void;
 }
 
 export function ComplaintDetail({
@@ -38,16 +43,22 @@ export function ComplaintDetail({
   onToggleUpvote,
   onConfirmFixed,
   onSubmitAppeal,
-  onOpenPinGuide
+  onUpdateOfficialRef,
+  onOpenPinGuide,
+  isSharedPreview = false,
+  onSaveShared
 }: ComplaintDetailProps) {
   const [appealOpen, setAppealOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [timelineRef] = useAutoAnimate<HTMLOListElement>({ duration: 150 });
   const [appealSectionRef] = useAutoAnimate<HTMLDivElement>({ duration: 150 });
 
   const isDark = theme === 'dark';
+  const isOwn = isOwnComplaint(issue);
+  const reporterProfile = loadReporterProfile();
   const statusLabel = getStatusLabel(issue.status, locale);
   const cat = CATEGORIES[issue.category];
   const catLabel = locale === 'ta' ? cat.ta : cat.en;
@@ -57,6 +68,7 @@ export function ComplaintDetail({
   const canVerify = issue.status === 'awaiting_confirmation';
   const officialPortal = getNonEmergencyPortal(issue.category, issue.localBody ?? 'GCC');
   const officialPrimaryUrl = getPortalLinks(officialPortal, locale)[0]?.url ?? '';
+  const shareUrl = buildIssueShareUrl(issue);
   const whatsappShareUrl = buildWhatsAppShareUrl({
     id: issue.id,
     title,
@@ -68,8 +80,20 @@ export function ComplaintDetail({
     lng: issue.lng,
     portalName: officialPortal.name[locale],
     portalUrl: officialPrimaryUrl,
+    officialRef: issue.officialRef,
+    shareUrl,
     locale
   });
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Clipboard blocked on restricted origins
+    }
+  };
 
   const sizeStepText =
     issue.votes >= 100
@@ -186,6 +210,26 @@ export function ComplaintDetail({
 
         <p className="text-[15px] leading-relaxed m-0 text-foreground/90">{issue.description}</p>
 
+        {isSharedPreview ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px] py-1">
+            <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--accent-text)' }}>
+              <Share2 size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{locale === 'ta' ? 'அண்டை வீட்டார் பகிர்ந்த புகார்' : 'Shared by a neighbour'}</span>
+            </span>
+            {onSaveShared ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onSaveShared}
+                className="min-h-[34px] h-[34px] px-3 text-[13px] font-semibold gap-1.5"
+              >
+                <Save size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{locale === 'ta' ? 'என் சாதனத்தில் சேமி' : 'Save to my device'}</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
         {issue.isLocalSubmission ? (
           <p className="m-0 text-[13px] text-muted-foreground leading-snug">
             {locale === 'ta'
@@ -194,25 +238,41 @@ export function ComplaintDetail({
           </p>
         ) : null}
 
-        {/* Action Row: Prominent Upvote (semantic tokens, zero nested pill) + Share + Verification */}
+        {/* Action Row: Self-report muted badge OR prominent Upvote + Share + Verification */}
         <div className="flex flex-wrap items-center gap-2 pt-1.5">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={() => onToggleUpvote(issue.id)}
-            aria-pressed={isUpvoted}
-            className="vote-btn inline-flex items-center justify-center gap-2 h-[42px] px-4 rounded-xl border text-[14px] font-bold cursor-pointer transition-colors duration-150"
-          >
-            <Vote
-              size={18}
-              strokeWidth={1.75}
-              className="shrink-0"
-              aria-hidden="true"
-            />
-            <span className="optical-label">{isUpvoted ? t.upvoted : t.vote}</span>
-            <span className="h-4 w-px bg-current opacity-25" aria-hidden="true" />
-            <VoteCount value={issue.votes} />
-          </motion.button>
+          {isOwn ? (
+            <span
+              className="inline-flex items-center justify-center gap-2 h-[42px] px-4 rounded-xl border border-border bg-secondary/70 text-[14px] font-semibold text-muted-foreground select-none"
+              aria-label={
+                locale === 'ta'
+                  ? `உங்கள் புகார் · ${issue.votes}`
+                  : `Your report · ${issue.votes}`
+              }
+            >
+              <Check size={16} strokeWidth={1.75} className="shrink-0 opacity-80" aria-hidden="true" />
+              <span className="optical-label tabular">
+                {locale === 'ta' ? `உங்கள் புகார் · ${issue.votes}` : `Your report · ${issue.votes}`}
+              </span>
+            </span>
+          ) : (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={() => onToggleUpvote(issue.id)}
+              aria-pressed={isUpvoted}
+              className="vote-btn inline-flex items-center justify-center gap-2 h-[42px] px-4 rounded-xl border text-[14px] font-bold cursor-pointer transition-colors duration-150"
+            >
+              <Vote
+                size={18}
+                strokeWidth={1.75}
+                className="shrink-0"
+                aria-hidden="true"
+              />
+              <span className="optical-label">{isUpvoted ? t.upvoted : t.vote}</span>
+              <span className="h-4 w-px bg-current opacity-25" aria-hidden="true" />
+              <VoteCount value={issue.votes} />
+            </motion.button>
+          )}
 
           <a
             href={whatsappShareUrl}
@@ -225,6 +285,30 @@ export function ComplaintDetail({
               {locale === 'ta' ? 'வாட்ஸ்அப் பகிர்' : 'Share to WhatsApp'}
             </span>
           </a>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyShareLink()}
+            className="inline-flex items-center justify-center gap-1.5 h-[42px] px-3 rounded-xl border border-border bg-transparent hover:bg-secondary/70 text-[13px] font-semibold text-muted-foreground hover:text-foreground cursor-pointer transition-colors duration-150 active:scale-[0.98]"
+          >
+            {copiedLink ? (
+              <Check size={15} strokeWidth={1.75} style={{ color: 'var(--status-green)' }} aria-hidden="true" />
+            ) : (
+              <Link2 size={15} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span
+              className="optical-label"
+              style={copiedLink ? { color: 'var(--status-green)' } : undefined}
+            >
+              {copiedLink
+                ? locale === 'ta'
+                  ? 'நகலெடுக்கப்பட்டது'
+                  : 'Link copied'
+                : locale === 'ta'
+                  ? 'இணைப்பு நகலெடு'
+                  : 'Copy share link'}
+            </span>
+          </button>
 
           {canVerify ? (
             <>
@@ -330,6 +414,15 @@ export function ComplaintDetail({
           description={issue.description}
           date={issue.date}
           locale={locale}
+          reporterName={reporterProfile.name}
+          reporterStreet={reporterProfile.street}
+          photoDataUrl={issue.evidence?.[0]?.url}
+          officialRef={issue.officialRef}
+          onSaveOfficialRef={
+            !isSharedPreview && onUpdateOfficialRef
+              ? (ref) => onUpdateOfficialRef(issue.id, ref)
+              : undefined
+          }
         />
       </div>
 
@@ -412,10 +505,7 @@ export function ComplaintDetail({
                 className="pt-1 shrink-0"
                 dangerouslySetInnerHTML={{ __html: createLegendRingSvg(ev.status, isDark) }}
               />
-              <div
-                className="min-w-0 flex-1 pl-3 border-l"
-                style={{ borderColor: 'var(--divider-strong)' }}
-              >
+              <div className="min-w-0 flex-1 pl-1">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <strong className="text-foreground">{getStatusLabel(ev.status, locale)}</strong>
                   <span className="tabular text-[12px] text-muted-foreground">{ev.date}</span>

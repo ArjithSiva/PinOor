@@ -87,6 +87,9 @@ export interface Complaint {
   safetyHazard: boolean;
   locationUnverified: boolean;
   isLocalSubmission?: boolean;
+  reportedByMe?: boolean;
+  reporterDeviceId?: string;
+  officialRef?: string;
   photoMode: PhotoMode;
   captureMeta: string;
   evidence?: Evidence[];

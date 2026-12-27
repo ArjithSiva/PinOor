@@ -296,36 +296,6 @@
   color: var(--red-hover-fg);
 }
 
-/* Backwards-compatible alias for any remaining utility button */
-.no-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 10px;
-  border-radius: 9999px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
-}
-
-@media (min-width: 1024px) {
-  .no-icon-btn {
-    min-width: 38px;
-    min-height: 38px;
-  }
-}
-
-.no-icon-btn:hover {
-  background: var(--surface-alt);
-  color: var(--text);
-}
-
 /* Theme-matched thin scrollbar */
 .pinor-scroll {
   scrollbar-width: thin;

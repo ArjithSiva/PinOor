@@ -3,6 +3,7 @@ import type { CategoryKey, Complaint, StatusKey } from '@/types/domain';
 const EARTH_RADIUS_M = 6371000;
 
 export const DUPLICATE_RADIUS_METERS = 50;
+export const ANY_CATEGORY_DUPLICATE_RADIUS_METERS = 15;
 
 const DUPLICATE_CHECK_STATUSES: ReadonlySet<StatusKey> = new Set([
   'open',
@@ -24,6 +25,7 @@ export function haversineMeters(aLat: number, aLng: number, bLat: number, bLng: 
 export interface NearbyDuplicateMatch {
   complaint: Complaint;
   distanceMeters: number;
+  reason: 'same_category' | 'very_close';
 }
 
 export function findNearbyDuplicates(
@@ -31,15 +33,17 @@ export function findNearbyDuplicates(
   category: CategoryKey,
   lat: number,
   lng: number,
-  radiusMeters = DUPLICATE_RADIUS_METERS
+  sameCategoryRadiusMeters = DUPLICATE_RADIUS_METERS,
+  anyCategoryRadiusMeters = ANY_CATEGORY_DUPLICATE_RADIUS_METERS
 ): NearbyDuplicateMatch[] {
   const matches: NearbyDuplicateMatch[] = [];
   for (const item of complaints) {
-    if (item.category !== category) continue;
     if (!DUPLICATE_CHECK_STATUSES.has(item.status)) continue;
     const dist = haversineMeters(lat, lng, item.lat, item.lng);
-    if (dist <= radiusMeters) {
-      matches.push({ complaint: item, distanceMeters: Math.round(dist) });
+    if (item.category === category && dist <= sameCategoryRadiusMeters) {
+      matches.push({ complaint: item, distanceMeters: Math.round(dist), reason: 'same_category' });
+    } else if (dist <= anyCategoryRadiusMeters) {
+      matches.push({ complaint: item, distanceMeters: Math.round(dist), reason: 'very_close' });
     }
   }
   return matches.sort((a, b) => a.distanceMeters - b.distanceMeters);

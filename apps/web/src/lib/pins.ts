@@ -180,6 +180,17 @@ export function createPinSvg(
   return `<svg class="pinor-pin-svg" width="${dims.hit}" height="${dims.hit}" viewBox="0 0 ${dims.hit} ${dims.hit}" role="img" aria-label="${cat.en}, ${status.en}, ${issue.votes} votes">${selRing}${ringSvg}${iconMarkup}${badgeSvg}</svg>`;
 }
 
+export function createReportPinSvg(dark: boolean): string {
+  const red = dark ? '#EF4444' : '#DC2626';
+  const stroke = dark ? '#0F172A' : '#FFFFFF';
+  return `<svg class="pinor-pin-svg" width="44" height="54" viewBox="0 0 44 54" role="img" aria-label="New report pin location">
+    <circle cx="22" cy="48" r="4" fill="${red}" fill-opacity="0.28"/>
+    <path d="M22 3C12.06 3 4 10.84 4 20.5 4 32.1 22 47 22 47S40 32.1 40 20.5C40 10.84 31.94 3 22 3Z" fill="${red}" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="22" cy="20.5" r="10.5" fill="#FFFFFF" fill-opacity="0.18"/>
+    <path d="M22 14.5v12M16 20.5h12" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  </svg>`;
+}
+
 export function createClusterSvg(count: number, opts: { dark: boolean }): string {
   const bg = opts.dark ? '#16263A' : '#0D1B2A';
   const accent = opts.dark ? '#4CC9F0' : '#38BDF8';

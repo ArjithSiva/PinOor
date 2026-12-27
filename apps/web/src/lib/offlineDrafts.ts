@@ -30,7 +30,15 @@ export async function listOfflineDrafts(): Promise<OfflineDraft[]> {
       const store = tx.objectStore(STORE_NAME);
       const req = store.getAll();
       req.onsuccess = () => {
-        const list = ((req.result as OfflineDraft[]) || []).slice();
+        const raw = Array.isArray(req.result) ? req.result : [];
+        const list = raw.filter(
+          (item): item is OfflineDraft =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as OfflineDraft).id === 'string' &&
+            typeof (item as OfflineDraft).createdAt === 'string' &&
+            typeof (item as OfflineDraft).category === 'string'
+        );
         list.sort((a, b) => (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt));
         resolve(list);
       };

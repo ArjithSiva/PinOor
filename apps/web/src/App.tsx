@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   ChevronDown,
   Crosshair,
   ExternalLink,
@@ -36,10 +37,15 @@ import { MESSAGES } from '@/i18n/messages';
 import {
   applyConfirmFixed,
   applyCreateComplaint,
+  applySaveSharedComplaint,
   applySubmitAppeal,
   applyToggleUpvote,
-  loadInitialComplaints
+  applyUpdateOfficialRef,
+  isOwnComplaint,
+  loadInitialComplaints,
+  loadLocalUpvotedIds
 } from '@/lib/complaintService';
+import { clearShareParamsFromUrl, parseSharedIssueFromUrl } from '@/lib/shareLink';
 import { CATEGORIES, createLegendRingSvg, getStatusLabel } from '@/lib/pins';
 import {
   deleteOfflineDraft,
@@ -51,7 +57,8 @@ import {
   lookupWardFromCoordinates,
   searchSouthChennaiWards
 } from '@/lib/wardLookup';
-import { ChennaiMap } from '@/components/map/ChennaiMap';
+import { DIRECT_CIVIC_SERVICES, searchDirectCivicServices } from '@/data/officialPortals';
+import { ChennaiMap, type UserLocationFix } from '@/components/map/ChennaiMap';
 import { NightOpsDrawer } from '@/components/shell/NightOpsDrawer';
 import { JumpCommandPalette } from '@/components/shell/JumpCommandPalette';
 import { OfficialPortalsDrawer } from '@/components/shell/OfficialPortalsDrawer';
@@ -132,7 +139,33 @@ export function App() {
   const [locale, setLocale] = useState<Locale>('en');
   const [viewState, setViewState] = useState<ViewState>('normal');
   const [complaints, setComplaints] = useState<Complaint[]>(() => loadInitialComplaints());
-  const [upvotedIds, setUpvotedIds] = useState<Set<string>>(() => new Set());
+  const [upvotedIds, setUpvotedIds] = useState<Set<string>>(() =>
+    loadLocalUpvotedIds(loadInitialComplaints())
+  );
+
+  const [initialShared] = useState(() =>
+    typeof window !== 'undefined' ? parseSharedIssueFromUrl(window.location.search) : null
+  );
+  const [sharedIssue, setSharedIssue] = useState<Complaint | null>(
+    () => initialShared?.complaint ?? null
+  );
+
+  interface BeforeInstallPromptEvent extends Event {
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  }
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalledPwa, setIsInstalledPwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const standaloneMq = window.matchMedia?.('(display-mode: standalone)').matches;
+    const iosStandalone = Boolean((navigator as { standalone?: boolean }).standalone);
+    return Boolean(standaloneMq || iosStandalone);
+  });
+  const isIosSafari = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent;
+    return /iP(hone|ad|od)/i.test(ua) && /WebKit/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);
+  }, []);
 
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
@@ -145,6 +178,7 @@ export function App() {
     }
   });
   const [viewMode, setViewMode] = useState<'ward' | 'city'>(() => {
+    if (initialShared) return initialShared.wardId ? 'ward' : 'city';
     try {
       return localStorage.getItem(STORAGE_MODE_KEY) === 'ward' ? 'ward' : 'city';
     } catch {
@@ -152,6 +186,7 @@ export function App() {
     }
   });
   const [activeWardId, setActiveWardId] = useState<string | null>(() => {
+    if (initialShared) return initialShared.wardId;
     try {
       const savedMode = localStorage.getItem(STORAGE_MODE_KEY);
       const savedWard = localStorage.getItem(STORAGE_WARD_KEY);
@@ -161,6 +196,7 @@ export function App() {
     }
   });
   const [wardDialogOpen, setWardDialogOpen] = useState<boolean>(() => {
+    if (initialShared) return false;
     try {
       return !localStorage.getItem(STORAGE_WARD_KEY) && !localStorage.getItem(STORAGE_MODE_KEY);
     } catch {
@@ -168,6 +204,9 @@ export function App() {
     }
   });
   const [resetViewSignal, setResetViewSignal] = useState(0);
+  const [userLocation, setUserLocation] = useState<UserLocationFix | null>(null);
+  const [focusUserSignal, setFocusUserSignal] = useState(0);
+  const [locatingGps, setLocatingGps] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'open' | 'in_progress' | 'awaiting_confirmation' | 'appeals'
@@ -177,10 +216,14 @@ export function App() {
   const [hazardsOnly, setHazardsOnly] = useState(false);
   const [showRejected, setShowRejected] = useState(false);
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => initialShared?.complaint.id ?? null
+  );
   const [mobileView, setMobileView] = useState<'map' | 'feed'>('map');
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
-  const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
+  const [detailDrawerOpen, setDetailDrawerOpen] = useState<boolean>(
+    () => Boolean(initialShared) && typeof window !== 'undefined' && window.innerWidth < 1024
+  );
   const [commandOpen, setCommandOpen] = useState(false);
   const [drafts, setDrafts] = useState<OfflineDraft[]>([]);
   const [draftsDrawerOpen, setDraftsDrawerOpen] = useState(false);
@@ -255,13 +298,35 @@ export function App() {
   useEffect(() => {
     const onOffline = () => setViewState('offline');
     const onOnline = () => setViewState((prev) => (prev === 'offline' ? 'normal' : prev));
+    const onBeforeInstall = (ev: Event) => {
+      ev.preventDefault();
+      setInstallPrompt(ev as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setInstallPrompt(null);
+      setIsInstalledPwa(true);
+    };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
     return () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
     };
   }, []);
+
+  const handleInstallPwa = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const res = await installPrompt.userChoice;
+    if (res.outcome === 'accepted') {
+      setIsInstalledPwa(true);
+    }
+    setInstallPrompt(null);
+  };
 
   const activeWard = useMemo(
     () => (activeWardId ? (getWardById(activeWardId) ?? null) : null),
@@ -274,6 +339,14 @@ export function App() {
   );
 
   const wardSuggestions = useMemo(() => searchSouthChennaiWards(search), [search]);
+  const serviceSuggestions = useMemo(
+    () => (search.trim().length >= 2 ? searchDirectCivicServices(search).slice(0, 5) : []),
+    [search]
+  );
+  const popularServices = useMemo(
+    () => DIRECT_CIVIC_SERVICES.filter((s) => s.popular).slice(0, 4),
+    []
+  );
 
   const scopedComplaints = useMemo(() => {
     if (viewState === 'empty') return [];
@@ -353,10 +426,52 @@ export function App() {
     hazardsOnly
   ]);
 
-  const selected = useMemo(
-    () => complaints.find((c) => c.id === selectedId) ?? null,
-    [complaints, selectedId]
-  );
+  const selected = useMemo(() => {
+    if (sharedIssue && selectedId === sharedIssue.id) return sharedIssue;
+    return complaints.find((c) => c.id === selectedId) ?? null;
+  }, [complaints, selectedId, sharedIssue]);
+
+  const mapComplaints = useMemo(() => {
+    if (!sharedIssue) return filtered;
+    if (filtered.some((c) => c.id === sharedIssue.id)) return filtered;
+    return [sharedIssue, ...filtered];
+  }, [filtered, sharedIssue]);
+
+  const handleDismissSelected = () => {
+    if (sharedIssue && selectedId === sharedIssue.id) {
+      setSharedIssue(null);
+      clearShareParamsFromUrl();
+    }
+    setSelectedId(null);
+  };
+
+  const handleSaveSharedIssue = () => {
+    if (!sharedIssue) return;
+    const { complaints: next, saved } = applySaveSharedComplaint(complaints, sharedIssue);
+    setComplaints(next);
+    setSharedIssue(null);
+    clearShareParamsFromUrl();
+    setSelectedId(saved.id);
+    if (!isDesktop) setDetailDrawerOpen(true);
+    showToast(
+      locale === 'ta'
+        ? `உங்கள் சாதனத்தில் சேமிக்கப்பட்டது: ${saved.id}`
+        : `Saved to your device: ${saved.id}`
+    );
+  };
+
+  const handleUpdateOfficialRef = (id: string, officialRef: string) => {
+    setComplaints((prev) => applyUpdateOfficialRef(prev, id, officialRef));
+    showToast(
+      officialRef.trim()
+        ? locale === 'ta'
+          ? `குறிப்பு எண் சேமிக்கப்பட்டது: ${officialRef.trim()}`
+          : `Saved reference: ${officialRef.trim()}`
+        : locale === 'ta'
+          ? 'குறிப்பு எண் நீக்கப்பட்டது'
+          : 'Reference cleared'
+    );
+  };
 
   const handleSelectIssue = (id: string) => {
     setReportOpen(false);
@@ -451,7 +566,7 @@ export function App() {
   };
 
   const handleSubmitReportOnline = async (values: ReportFormValues) => {
-    const { complaints: next, created } = applyCreateComplaint(complaints, {
+    const { complaints: next, created, duplicateOf } = applyCreateComplaint(complaints, {
       title: values.title,
       category: values.category,
       description: values.description,
@@ -464,6 +579,17 @@ export function App() {
       photoDataUrl: values.photo?.dataUrl,
       isSamplePhoto: values.photo?.isSamplePhoto
     });
+    if (duplicateOf) {
+      closeReportFlow();
+      setSelectedId(duplicateOf.id);
+      if (!isDesktop) setDetailDrawerOpen(true);
+      showToast(
+        locale === 'ta'
+          ? `நகல் தடுக்கப்பட்டது — ${duplicateOf.id} ஏற்கனவே உள்ளது`
+          : `Duplicate blocked — ${duplicateOf.id} already exists here`
+      );
+      return;
+    }
     if (values.draftId) {
       await deleteOfflineDraft(values.draftId);
       await refreshDrafts();
@@ -590,6 +716,50 @@ export function App() {
     setResetViewSignal((s) => s + 1);
   };
 
+  const handleLocateMe = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setWardDialogOpen(true);
+      return;
+    }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingGps(false);
+        const fix: UserLocationFix = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy
+        };
+        setUserLocation(fix);
+        setReportPin({
+          lat: fix.lat,
+          lng: fix.lng,
+          accuracyMeters: fix.accuracy,
+          capturedAt: new Date().toISOString(),
+          locationUnverified: false
+        });
+        const match = lookupWardFromCoordinates(fix.lat, fix.lng);
+        if (match.distanceKm <= 3.5) {
+          setMyWardId(match.id);
+          setActiveWardId(match.id);
+          setViewMode('ward');
+          try {
+            localStorage.setItem(STORAGE_WARD_KEY, match.id);
+            localStorage.setItem(STORAGE_MODE_KEY, 'ward');
+          } catch {
+            // ignore storage errors
+          }
+        }
+        setFocusUserSignal((s) => s + 1);
+      },
+      () => {
+        setLocatingGps(false);
+        setWardDialogOpen(true);
+      },
+      { enableHighAccuracy: true, timeout: 9000, maximumAge: 15000 }
+    );
+  };
+
   const clearFilters = () => {
     setSearch('');
     setStatusFilter('all');
@@ -682,20 +852,26 @@ export function App() {
     </div>
   );
 
-  const renderIssueSummary = (item: Complaint) => (
-    <ComplaintDetail
-      key={item.id}
-      issue={item}
-      isUpvoted={upvotedIds.has(item.id)}
-      theme={theme}
-      locale={locale}
-      t={t}
-      onToggleUpvote={handleToggleUpvote}
-      onConfirmFixed={handleConfirmFixed}
-      onSubmitAppeal={handleSubmitAppeal}
-      onOpenPinGuide={() => setPinGuideOpen(true)}
-    />
-  );
+  const renderIssueSummary = (item: Complaint) => {
+    const isShared = Boolean(sharedIssue && item.id === sharedIssue.id);
+    return (
+      <ComplaintDetail
+        key={item.id}
+        issue={item}
+        isUpvoted={upvotedIds.has(item.id)}
+        theme={theme}
+        locale={locale}
+        t={t}
+        onToggleUpvote={handleToggleUpvote}
+        onConfirmFixed={handleConfirmFixed}
+        onSubmitAppeal={handleSubmitAppeal}
+        onUpdateOfficialRef={handleUpdateOfficialRef}
+        onOpenPinGuide={() => setPinGuideOpen(true)}
+        isSharedPreview={isShared}
+        onSaveShared={isShared ? handleSaveSharedIssue : undefined}
+      />
+    );
+  };
 
   const panelKey = reportOpen ? 'report' : selected ? `detail-${selected.id}` : 'feed';
 
@@ -711,8 +887,32 @@ export function App() {
         }}
       >
         {/* Left: Brand + Ward Selector Pill */}
-        <div className="flex items-center gap-2 h-[40px] shrink-0">
-          <span className="inline-flex items-center h-[40px] text-[22px] font-bold leading-none tracking-tight">
+        <div className="flex items-center gap-2.5 h-[40px] shrink-0">
+          <span className="inline-flex items-center gap-2 h-[40px] text-[22px] font-bold leading-none tracking-tight">
+            <svg
+              width="26"
+              height="26"
+              viewBox="0 0 64 64"
+              fill="none"
+              aria-hidden="true"
+              className="shrink-0"
+            >
+              <rect width="64" height="64" rx="14" fill="#0D1B2A" />
+              <polygon
+                points="22,8 42,8 56,22 56,42 42,56 22,56 8,42 8,22"
+                fill="#16263A"
+                stroke="#4CC9F0"
+                strokeWidth="2.5"
+              />
+              <path
+                d="M32 17c-6.6 0-12 5.2-12 11.6 0 8.5 12 18.4 12 18.4s12-9.9 12-18.4C44 22.2 38.6 17 32 17Z"
+                fill="#0D1B2A"
+                stroke="#4CC9F0"
+                strokeWidth="3"
+                strokeLinejoin="round"
+              />
+              <circle cx="32" cy="28.5" r="4.2" fill="#4CC9F0" />
+            </svg>
             <span className="optical-label">PinOor</span>
           </span>
 
@@ -782,38 +982,82 @@ export function App() {
             </button>
           </div>
 
-          {searchFocused && search.trim().length >= 2 && wardSuggestions.length > 0 ? (
+          {searchFocused &&
+          search.trim().length >= 2 &&
+          (serviceSuggestions.length > 0 || wardSuggestions.length > 0) ? (
             <div
               role="listbox"
-              aria-label="Ward and area suggestions"
-              className="absolute left-0 right-0 top-[calc(100%+6px)] rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden"
+              aria-label="Direct official services and ward suggestions"
+              className="absolute left-0 right-0 top-[calc(100%+6px)] rounded-xl border border-border bg-popover text-popover-foreground shadow-xl overflow-hidden max-h-[65vh] overflow-y-auto pinor-scroll"
               style={{ zIndex: 1080 }}
             >
-              {wardSuggestions.slice(0, 5).map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleSelectWard(w.id)}
-                  className="w-full min-h-[48px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[14px] hover:bg-secondary/70 cursor-pointer border-0 bg-transparent text-foreground"
-                >
-                  <MapPin
-                    size={16}
-                    strokeWidth={1.75}
-                    className="shrink-0"
-                    style={{ color: 'var(--accent-text)' }}
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold truncate">
-                      {w.ward} · {locale === 'ta' ? w.areaTa : w.area}
-                    </div>
-                    <div className="text-[13px] text-muted-foreground truncate">
-                      {w.localBody === 'STM_PU' ? w.localBodyLabel : w.zone}
-                    </div>
+              {serviceSuggestions.length > 0 ? (
+                <div className="border-b border-border/70">
+                  <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground bg-secondary/40">
+                    {locale === 'ta' ? 'நேரடி அரசு சேவைகள்' : 'Direct Official Services'}
                   </div>
-                </button>
-              ))}
+                  {serviceSuggestions.map((svc) => (
+                    <a
+                      key={svc.id}
+                      href={svc.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => setSearchFocused(false)}
+                      className="w-full min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[14px] hover:bg-secondary/70 no-underline text-foreground"
+                    >
+                      <ExternalLink
+                        size={15}
+                        strokeWidth={1.75}
+                        className="shrink-0"
+                        style={{ color: 'var(--accent-text)' }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold truncate">{svc.title[locale]}</div>
+                        <div className="text-[12px] text-muted-foreground truncate">
+                          {svc.agency} · {svc.subtitle[locale]}
+                        </div>
+                      </div>
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+
+              {wardSuggestions.length > 0 ? (
+                <div>
+                  {serviceSuggestions.length > 0 ? (
+                    <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground bg-secondary/40">
+                      {locale === 'ta' ? 'வார்டுகள்' : 'Wards'}
+                    </div>
+                  ) : null}
+                  {wardSuggestions.slice(0, 5).map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleSelectWard(w.id)}
+                      className="w-full min-h-[46px] px-3.5 py-2 flex items-center gap-2.5 text-left text-[14px] hover:bg-secondary/70 cursor-pointer border-0 bg-transparent text-foreground"
+                    >
+                      <MapPin
+                        size={16}
+                        strokeWidth={1.75}
+                        className="shrink-0"
+                        style={{ color: 'var(--accent-text)' }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold truncate">
+                          {w.ward} · {locale === 'ta' ? w.areaTa : w.area}
+                        </div>
+                        <div className="text-[12px] text-muted-foreground truncate">
+                          {w.localBody === 'STM_PU' ? w.localBodyLabel : w.zone}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -934,19 +1178,17 @@ export function App() {
 
       {/* Full-Bleed Map + Redesigned Right-Hand Ward Panel */}
       <div className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] relative overflow-hidden">
-        {/* Map Pane */}
-        <main
-          className={`relative min-h-0 flex-1 flex flex-col ${
-            !isDesktop && mobileView === 'feed' ? 'hidden' : ''
-          }`}
-        >
+        {/* Map Pane (stays mounted on mobile underneath animated Feed sheet) */}
+        <main className="relative min-h-0 flex-1 flex flex-col">
           <div className="relative flex-1 min-h-0">
             <ChennaiMap
-              complaints={filtered}
+              complaints={mapComplaints}
               selectedId={selectedId}
               activeWardId={activeWardId}
               viewMode={viewMode}
               resetViewSignal={resetViewSignal}
+              userLocation={userLocation}
+              focusUserSignal={focusUserSignal}
               theme={theme}
               locale={locale}
               viewState={viewState}
@@ -965,11 +1207,20 @@ export function App() {
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
-                onClick={() => setWardDialogOpen(true)}
-                className="inline-flex items-center gap-1.5 h-[44px] lg:h-[40px] px-3.5 rounded-xl border border-border bg-card/95 backdrop-blur-sm text-[14px] font-semibold text-foreground shadow-lg cursor-pointer hover:bg-secondary transition-colors"
+                onClick={handleLocateMe}
+                disabled={locatingGps}
+                className="inline-flex items-center gap-1.5 h-[44px] lg:h-[40px] px-3.5 rounded-xl border border-border bg-card/95 backdrop-blur-sm text-[14px] font-semibold text-foreground shadow-lg cursor-pointer hover:bg-secondary transition-colors disabled:opacity-70"
               >
                 <LocateFixed size={15} strokeWidth={1.75} style={{ color: 'var(--accent-text)' }} className="shrink-0" aria-hidden="true" />
-                <span className="optical-label">{locale === 'ta' ? 'வார்டு' : 'Locate me'}</span>
+                <span className="optical-label">
+                  {locatingGps
+                    ? locale === 'ta'
+                      ? 'தேடுகிறது…'
+                      : 'Locating…'
+                    : locale === 'ta'
+                      ? 'என் இடம்'
+                      : 'Locate me'}
+                </span>
               </motion.button>
 
               <motion.button
@@ -1060,17 +1311,43 @@ export function App() {
           </div>
         </main>
 
-        {/* Right-Hand Ward Panel (420px xl, 380px lg) */}
-        <aside
-          aria-label="Ward panel"
-          className={`flex flex-col min-h-0 min-w-0 border-l overflow-hidden ${
-            !isDesktop && mobileView !== 'feed' ? 'hidden' : ''
-          }`}
-          style={{
-            background: 'var(--surface)',
-            borderColor: 'var(--border-subtle)'
-          }}
-        >
+        {/* Right-Hand Ward Panel (desktop static rail; mobile animated slide-up sheet) */}
+        <AnimatePresence>
+          {!isDesktop && mobileView === 'feed' ? (
+            <motion.div
+              key="mobile-feed-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18, ease: 'easeOut' }}
+              onClick={() => setMobileView('map')}
+              className="fixed inset-0 bg-black/40 lg:hidden"
+              style={{ zIndex: 1018 }}
+              aria-hidden="true"
+            />
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence initial={false}>
+          {isDesktop || mobileView === 'feed' ? (
+            <motion.aside
+              key="ward-panel-aside"
+              aria-label="Ward panel"
+              initial={isDesktop ? false : { y: '100%', opacity: 0.94 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={isDesktop ? undefined : { y: '100%', opacity: 0.94 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className={
+                isDesktop
+                  ? 'flex flex-col min-h-0 min-w-0 border-l overflow-hidden'
+                  : 'fixed inset-x-0 bottom-[52px] top-[72px] flex flex-col min-h-0 min-w-0 border-t rounded-t-2xl shadow-2xl overflow-hidden'
+              }
+              style={{
+                background: 'var(--surface)',
+                borderColor: 'var(--border-subtle)',
+                zIndex: isDesktop ? undefined : 1020
+              }}
+            >
           <AnimatePresence mode="wait" initial={false}>
             {reportOpen && isDesktop ? (
               <motion.div
@@ -1116,7 +1393,7 @@ export function App() {
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedId(null)}
+                    onClick={handleDismissSelected}
                     className="inline-flex items-center gap-1.5 h-8 px-2 -ml-2 rounded-lg text-[14px] font-semibold text-muted-foreground hover:text-foreground hover:bg-secondary cursor-pointer border-0 bg-transparent transition-colors shrink-0"
                   >
                     <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -1479,42 +1756,117 @@ export function App() {
                                 </div>
                               </div>
 
-                              {/* Crisp single-pill Upvote trigger (semantic tokens, Vote icon, plain inline count) */}
-                              <motion.button
-                                type="button"
-                                whileTap={{ scale: 0.96 }}
-                                aria-pressed={upvoted}
-                                aria-label={`${upvoted ? t.upvoted : t.vote} ${item.id} (${item.votes})`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleUpvote(item.id);
-                                }}
-                                className="vote-btn shrink-0 flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[54px] px-2 rounded-lg border text-[13px] cursor-pointer transition-colors duration-150"
-                              >
-                                <Vote
-                                  size={16}
-                                  strokeWidth={1.75}
-                                  className="shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <VoteCount value={item.votes} />
-                              </motion.button>
+                              {/* Self-report muted badge OR single-pill Upvote trigger */}
+                              {isOwnComplaint(item) ? (
+                                <span
+                                  onClick={(e) => e.stopPropagation()}
+                                  aria-label={
+                                    locale === 'ta'
+                                      ? `உங்கள் புகார் · ${item.votes}`
+                                      : `Your report · ${item.votes}`
+                                  }
+                                  className="shrink-0 flex flex-col items-center justify-center gap-0.5 min-w-[58px] min-h-[54px] px-2 rounded-lg border border-border bg-secondary/70 text-[11px] font-semibold leading-tight text-muted-foreground text-center select-none"
+                                >
+                                  <Check
+                                    size={14}
+                                    strokeWidth={1.75}
+                                    className="shrink-0 opacity-80"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="tabular leading-none">
+                                    {locale === 'ta' ? `உங்கள் · ${item.votes}` : `Yours · ${item.votes}`}
+                                  </span>
+                                </span>
+                              ) : (
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.96 }}
+                                  aria-pressed={upvoted}
+                                  aria-label={`${upvoted ? t.upvoted : t.vote} ${item.id} (${item.votes})`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleUpvote(item.id);
+                                  }}
+                                  className="vote-btn shrink-0 flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[54px] px-2 rounded-lg border text-[13px] cursor-pointer transition-colors duration-150"
+                                >
+                                  <Vote
+                                    size={16}
+                                    strokeWidth={1.75}
+                                    className="shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <VoteCount value={item.votes} />
+                                </motion.button>
+                              )}
                             </div>
                           </li>
                         );
                       })
                     ) : (
-                      <li className="p-6 text-center flex flex-col items-center gap-2">
-                        <p className="m-0 text-[15px] font-semibold">{t.emptyTitle}</p>
-                        <p className="m-0 text-[13px] text-muted-foreground">{t.emptyBody}</p>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={clearFilters}
-                          className="mt-2 min-h-[40px]"
-                        >
-                          {t.clearFilters}
-                        </Button>
+                      <li className="p-4 flex flex-col gap-3">
+                        <div className="p-5 rounded-xl border border-border bg-card text-center flex flex-col items-center gap-2.5">
+                          <MapPin
+                            size={24}
+                            strokeWidth={1.75}
+                            style={{ color: 'var(--accent-text)' }}
+                            aria-hidden="true"
+                          />
+                          <p className="m-0 text-[16px] font-bold text-foreground leading-snug">
+                            {viewMode === 'ward' && activeWard
+                              ? locale === 'ta'
+                                ? `${activeWard.ward} இல் இன்னும் புகார்கள் இல்லை`
+                                : `No issues pinned in ${activeWard.ward} yet`
+                              : locale === 'ta'
+                                ? 'இன்னும் புகார்கள் இல்லை'
+                                : 'No issues pinned yet'}
+                          </p>
+                          <p className="m-0 text-[13px] text-muted-foreground leading-relaxed">
+                            {locale === 'ta'
+                              ? 'அருகில் ஏதேனும் பிரச்சினை உள்ளதா? முதல் புகாரை நீங்களே பதிவு செய்யலாம்.'
+                              : 'Spot a problem nearby? Pin it on the map to alert neighbours and hand off to the official portal.'}
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.97 }}
+                              onClick={openReportFlow}
+                              className="inline-flex items-center justify-center gap-1.5 h-[40px] px-4 rounded-lg text-[14px] font-semibold leading-none cursor-pointer border-0 bg-[var(--cta-red)] hover:bg-[var(--cta-red-hover)] text-white transition-colors"
+                            >
+                              <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
+                              <span className="optical-label">{t.reportIssue}</span>
+                            </motion.button>
+                            {categoryFilter !== 'all' || overdueOnly || hazardsOnly || statusFilter !== 'all' ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={clearFilters}
+                                className="h-[40px] text-[13px]"
+                              >
+                                {t.clearFilters}
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl border border-border bg-card flex flex-col gap-2">
+                          <div className="text-[12px] font-bold uppercase tracking-wide text-muted-foreground">
+                            {locale === 'ta' ? 'விரைவு அரசு சேவைகள்' : 'Direct Official Services'}
+                          </div>
+                          <div className="grid grid-cols-1 gap-1.5">
+                            {popularServices.map((svc) => (
+                              <a
+                                key={svc.id}
+                                href={svc.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-2 rounded-lg border border-border/80 bg-secondary/45 hover:bg-secondary flex items-center justify-between gap-2 text-[13px] font-semibold text-foreground no-underline transition-colors"
+                              >
+                                <span className="truncate">{svc.title[locale]}</span>
+                                <ExternalLink size={13} strokeWidth={1.75} className="shrink-0 opacity-75" aria-hidden="true" />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
                       </li>
                     )}
                   </motion.ul>
@@ -1522,7 +1874,9 @@ export function App() {
               </motion.div>
             )}
           </AnimatePresence>
-        </aside>
+        </motion.aside>
+          ) : null}
+        </AnimatePresence>
       </div>
 
       {/* Compact mobile/tablet bottom navigation (< lg) */}
@@ -1613,6 +1967,10 @@ export function App() {
         locale={locale}
         closeLabel={t.close}
         complaints={scopedComplaints}
+        canInstallPwa={Boolean(installPrompt)}
+        isInstalledPwa={isInstalledPwa}
+        isIosSafari={isIosSafari}
+        onInstallPwa={() => void handleInstallPwa()}
         scopeLabel={
           viewMode === 'ward' && activeWard
             ? `${activeWard.ward} · ${locale === 'ta' ? activeWard.areaTa : activeWard.area}`
@@ -1635,6 +1993,17 @@ export function App() {
         onOpenChange={setWardDialogOpen}
         locale={locale}
         onSelectWard={handleSelectWard}
+        onLocationDetected={(fix) => {
+          setUserLocation(fix);
+          setReportPin({
+            lat: fix.lat,
+            lng: fix.lng,
+            accuracyMeters: fix.accuracy,
+            capturedAt: new Date().toISOString(),
+            locationUnverified: false
+          });
+          setFocusUserSignal((s) => s + 1);
+        }}
         onChooseCityView={() => {
           handleSwitchToCityView();
           setWardDialogOpen(false);
@@ -1668,7 +2037,7 @@ export function App() {
         open={detailDrawerOpen && Boolean(selected)}
         onOpenChange={(open) => {
           setDetailDrawerOpen(open);
-          if (!open) setSelectedId(null);
+          if (!open) handleDismissSelected();
         }}
         title={selected ? selected.id : t.tabDetail}
         description={selected ? `${selected.ward} · ${selected.area}` : undefined}
