@@ -8,21 +8,23 @@ export const env = {
   mongoDbName: process.env.MONGO_DB_NAME || 'pinoor',
   upstashUrl: process.env.UPSTASH_REDIS_REST_URL || '',
   upstashToken: process.env.UPSTASH_REDIS_REST_TOKEN || '',
-  jwtSecret: process.env.JWT_SECRET || '',
+  sessionSecret: process.env.SESSION_SECRET || process.env.JWT_SECRET || '',
+  adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
+  adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '',
   cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME || '',
-  mailProvider: process.env.MAIL_PROVIDER || 'resend',
-  geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
-  groqConfigured: Boolean(process.env.GROQ_API_KEY),
-  bhashiniConfigured: Boolean(process.env.BHASHINI_USER_ID && process.env.BHASHINI_ULCA_API_KEY)
+  cloudinaryApiKey: process.env.CLOUDINARY_API_KEY || '',
+  cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET || ''
 };
+
+export const isProduction = env.nodeEnv === 'production';
 
 export function getServiceStatus() {
   return {
     mongodb: Boolean(env.mongoUri),
     redis: Boolean(env.upstashUrl && env.upstashToken),
-    cloudinary: Boolean(env.cloudinaryCloudName),
-    mail: env.mailProvider,
-    aiHelper: env.geminiConfigured || env.groqConfigured,
-    translation: env.bhashiniConfigured
+    cloudinary: Boolean(
+      env.cloudinaryCloudName && env.cloudinaryApiKey && env.cloudinaryApiSecret
+    ),
+    moderatorAuth: Boolean(env.adminEmail && env.adminPasswordHash && env.sessionSecret)
   };
 }

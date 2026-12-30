@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PinOor — Civic Calm Mockups (Phase 3)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Catamaran:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="gallery-bar">
+      <div class="gallery-title">
+        <strong>PinOor — Phase 3 Civic Calm Mockups</strong>
+        <span>All 12 pages + 3 non-neon PWA/favicon icon proposals · Catamaran solo · No neon · Static preview</span>
+      </div>
+      <div class="gallery-controls">
+        <div class="g-group" role="group" aria-label="Viewport size">
+          <button class="g-btn active" id="vp-phone" type="button">Phone (375px)</button>
+          <button class="g-btn" id="vp-desktop" type="button">Desktop (1280px)</button>
+        </div>
+        <div class="g-group" role="group" aria-label="Language preview">
+          <button class="g-btn active" id="lang-en" type="button">EN</button>
+          <button class="g-btn" id="lang-ta" type="button">தமிழ்</button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="page-strip" id="page-strip" aria-label="Mockup pages"></nav>
+
+    <main class="stage">
+      <div class="device-frame phone" id="device-frame">
+        <div class="app-shell" id="app-root"></div>
+      </div>
+    </main>
+
+    <script src="./data.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>

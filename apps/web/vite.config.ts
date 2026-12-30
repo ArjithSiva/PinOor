@@ -11,11 +11,11 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'PinOor — Chennai Civic Issues',
+        name: 'PinOor — Pallikaranai Civic Issues',
         short_name: 'PinOor',
-        description: 'Map-first civic issue PWA for Chennai.',
-        theme_color: '#0D1B2A',
-        background_color: '#070E17',
+        description: 'Calm, accessible civic issue tracker for Pallikaranai (Wards 190 & 191), South Chennai.',
+        theme_color: '#FAF8F4',
+        background_color: '#FAF8F4',
         display: 'standalone',
         start_url: '/',
         lang: 'en',
@@ -34,11 +34,29 @@ export default defineConfig({
           }
         ]
       },
-      // App shell precaching ONLY — never cache OSM tiles or authenticated API responses.
+      // App shell precaching ONLY — never precache OSM tiles or authenticated API responses.
+      // Runtime cache below stores ONLY already-viewed OSM tiles (bounded, zero bulk prefetching)
+      // in compliance with the OpenStreetMap Tile Usage Policy. Attribution remains visible.
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallbackDenylist: [/^\/api\//],
-        runtimeCaching: []
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/[abc]\.tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pinoor-osm-viewed-tiles',
+              expiration: {
+                maxEntries: 80,
+                maxAgeSeconds: 7 * 24 * 60 * 60,
+                purgeOnQuotaError: true
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          }
+        ]
       }
     })
   ],
@@ -48,6 +66,12 @@ export default defineConfig({
     }
   },
   server: {
-    port: 5173
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:4000',
+        changeOrigin: true
+      }
+    }
   }
 });

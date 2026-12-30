@@ -1,0 +1,743 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Camera,
+  Check,
+  Crosshair,
+  Shield,
+  ThumbsUp,
+  Trash2,
+  Upload
+} from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Dropzone, DropzoneEmptyState } from '@/components/ui/dropzone';
+import { BackButton } from '@/components/shell/AppShell';
+import { CategoryIcon } from '@/components/common/CategoryIcon';
+import { usePinOor } from '@/lib/PinOorContext';
+import { CATEGORIES, CATEGORY_MEANINGS, createReportPinSvg } from '@/lib/pins';
+import { findNearbyDuplicates, formatCaptureMeta } from '@/lib/geo';
+import {
+  compressImageFile,
+  formatBytesKb,
+  isPhotoRequiredCategory
+} from '@/lib/photoCompress';
+import { lookupWardFromCoordinates } from '@/lib/wardLookup';
+import { getPaddedWardBounds } from '@/data/southChennaiWards';
+import type { CategoryKey } from '@/types/domain';
+
+const ALL_CATS = Object.keys(CATEGORIES) as CategoryKey[];
+
+export default function ReportPage() {
+  const {
+    t,
+    locale,
+    selectedWard,
+    serverPins,
+    submitReport,
+    supportPin,
+    myDetails,
+    saveMyDetails,
+    showToast
+  } = usePinOor();
+  const navigate = useNavigate();
+
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [category, setCategory] = useState<CategoryKey>('pothole');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+
+  // Location state
+  const [lat, setLat] = useState<number>(selectedWard.center[0]);
+  const [lng, setLng] = useState<number>(selectedWard.center[1]);
+  const [accuracyMeters, setAccuracyMeters] = useState<number | undefined>(undefined);
+  const [locationUnverified, setLocationUnverified] = useState(true);
+  const [locating, setLocating] = useState(false);
+
+  // Photo state (binary Blob for IndexedDB outbox)
+  const [photoBlob, setPhotoBlob] = useState<Blob | undefined>(undefined);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | undefined>(undefined);
+  const [photoFile, setPhotoFile] = useState<File | undefined>(undefined);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
+  // Duplicate override
+  const [ignoreDuplicate, setIgnoreDuplicate] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Local-only optional contact details
+  const [localName, setLocalName] = useState(myDetails.name);
+  const [localStreet, setLocalStreet] = useState(myDetails.street);
+
+  // Mini Leaflet map refs for Step 2
+  const mapElRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const pinMarkerRef = useRef<L.Marker | null>(null);
+
+  const wardCheck = useMemo(() => lookupWardFromCoordinates(lat, lng), [lat, lng]);
+  const inWard190Or191 = wardCheck.id === 'ward-190' || wardCheck.id === 'ward-191';
+
+  const duplicates = useMemo(
+    () => findNearbyDuplicates(serverPins, category, lat, lng),
+    [category, lat, lng, serverPins]
+  );
+  const topDuplicate = duplicates[0];
+  const photoRequired = isPhotoRequiredCategory(category);
+
+  // Sync default pin when ward changes and user hasn't picked GPS
+  useEffect(() => {
+    if (locationUnverified && !accuracyMeters) {
+      setLat(selectedWard.center[0]);
+      setLng(selectedWard.center[1]);
+    }
+  }, [accuracyMeters, locationUnverified, selectedWard]);
+
+  // Mount/unmount Step 2 Leaflet map
+  useEffect(() => {
+    if (step !== 2 || !mapElRef.current) return;
+
+    const bounds = getPaddedWardBounds(selectedWard, 0.011);
+    const map = L.map(mapElRef.current, {
+      center: [lat, lng],
+      zoom: 15,
+      minZoom: 13,
+      maxZoom: 19,
+      maxBounds: bounds,
+      maxBoundsViscosity: 0.7,
+      zoomControl: true
+    });
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19,
+      noWrap: true
+    }).addTo(map);
+
+    const latLngs = selectedWard.polygon.map(([plng, plat]) => [plat, plng] as [number, number]);
+    L.polygon(latLngs, {
+      color: '#0F5257',
+      weight: 2.5,
+      dashArray: '6 5',
+      fillColor: '#0F5257',
+      fillOpacity: 0.05,
+      interactive: false
+    }).addTo(map);
+
+    const pinIcon = L.divIcon({
+      className: 'pinor-div-icon',
+      html: `<div style="transform:translate(-50%,-92%);">${createReportPinSvg()}</div>`,
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+
+    const marker = L.marker([lat, lng], { icon: pinIcon, draggable: true }).addTo(map);
+    marker.on('dragend', () => {
+      const pos = marker.getLatLng();
+      setLat(pos.lat);
+      setLng(pos.lng);
+      setAccuracyMeters(undefined);
+      setLocationUnverified(true);
+      setIgnoreDuplicate(false);
+    });
+    pinMarkerRef.current = marker;
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      setLat(e.latlng.lat);
+      setLng(e.latlng.lng);
+      marker.setLatLng(e.latlng);
+      setAccuracyMeters(undefined);
+      setLocationUnverified(true);
+      setIgnoreDuplicate(false);
+    });
+
+    mapRef.current = map;
+    const timer = window.setTimeout(() => map.invalidateSize(), 120);
+
+    return () => {
+      window.clearTimeout(timer);
+      map.remove();
+      mapRef.current = null;
+      pinMarkerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, selectedWard]);
+
+  useEffect(() => {
+    if (pinMarkerRef.current) {
+      pinMarkerRef.current.setLatLng([lat, lng]);
+    }
+    if (mapRef.current && accuracyMeters !== undefined) {
+      mapRef.current.setView([lat, lng], 17, { animate: true });
+    }
+  }, [accuracyMeters, lat, lng]);
+
+  const handleUseGps = () => {
+    if (!navigator.geolocation) {
+      showToast(t('GPS is not supported on this device.', 'இந்தச் சாதனத்தில் GPS இல்லை.'));
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        setLat(pos.coords.latitude);
+        setLng(pos.coords.longitude);
+        setAccuracyMeters(pos.coords.accuracy);
+        setLocationUnverified(false);
+        setIgnoreDuplicate(false);
+      },
+      () => {
+        setLocating(false);
+        showToast(
+          t(
+            'Could not read GPS location. Tap the map to place the pin manually.',
+            'GPS இடத்தை அறிய முடியவில்லை. வரைபடத்தில் தட்டி குறிக்கவும்.'
+          )
+        );
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handlePhotoDrop = async (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      const compressed = await compressImageFile(file, 1280, 0.82);
+      if (compressed.blob.size > 2 * 1024 * 1024) {
+        setPhotoError(
+          t(
+            'Photo is still over 2 MB after compression. Please pick a smaller image.',
+            'புகைப்படம் 2 MB-க்கு மேல் உள்ளது. சிறிய படத்தைத் தேர்ந்தெடுக்கவும்.'
+          )
+        );
+        return;
+      }
+      setPhotoFile(file);
+      setPhotoBlob(compressed.blob);
+      setPhotoPreviewUrl(compressed.dataUrl);
+    } catch {
+      setPhotoError(
+        t(
+          'Could not process this image. Please choose a JPEG, PNG, or WebP photo.',
+          'படத்தை செயலாக்க முடியவில்லை. JPEG, PNG அல்லது WebP படத்தைத் தேர்வு செய்யவும்.'
+        )
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    if (submitting) return;
+    if (topDuplicate && !ignoreDuplicate) {
+      setStep(2);
+      showToast(
+        t(
+          'A similar report already exists nearby. Support it or confirm this is different.',
+          'அருகில் இதே புகார் உள்ளது. அதை ஆதரிக்கவும் அல்லது வேறு புகார் என உறுதிப்படுத்தவும்.'
+        )
+      );
+      return;
+    }
+    setSubmitting(true);
+    saveMyDetails({ name: localName.trim(), street: localStreet.trim() });
+
+    const finalTitle =
+      title.trim() ||
+      `${CATEGORIES[category].en} near ${wardCheck.area || selectedWard.area}`;
+    const captureMeta = formatCaptureMeta({
+      accuracyMeters,
+      capturedAt: new Date().toISOString(),
+      locationUnverified,
+      photoAttached: Boolean(photoBlob)
+    });
+
+    try {
+      await submitReport({
+        title: finalTitle,
+        category,
+        description: description.trim() || finalTitle,
+        lat,
+        lng,
+        accuracyMeters,
+        locationUnverified,
+        safetyHazard: category === 'hazard',
+        photoBlob,
+        captureMeta
+      });
+      navigate('/my-reports');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const stepLabels = [
+    t('1. What', '1. என்ன'),
+    t('2. Where', '2. எங்கே'),
+    t('3. Photo', '3. புகைப்படம்'),
+    t('4. Confirm', '4. உறுதிப்படுத்து')
+  ];
+
+  return (
+    <>
+      <BackButton to="/" />
+      <h1 className="m-0 text-[28px] font-bold">
+        {t('Report a problem', 'புகார் அளிக்கவும்')}
+      </h1>
+
+      {/* 4-Step Progress Bar */}
+      <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label={t('Report steps', 'புகார் படிகள்')}>
+        {stepLabels.map((label, idx) => {
+          const n = (idx + 1) as 1 | 2 | 3 | 4;
+          const active = step === n;
+          const done = step > n;
+          return (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setStep(n)}
+              className={`min-h-[48px] px-2 py-2 rounded-[var(--radius-sm)] border text-[15px] font-bold cursor-pointer transition-colors duration-150 ${
+                active
+                  ? 'bg-[var(--primary)] border-[var(--primary)] text-white'
+                  : done
+                    ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
+                    : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Step 1: What */}
+      {step === 1 ? (
+        <section className="cc-card p-5 flex flex-col gap-4">
+          <div>
+            <h2 className="m-0 text-[22px] font-bold">
+              {t('What is the problem?', 'பிரச்சினை என்ன?')}
+            </h2>
+            <p className="m-0 text-[17px] text-[var(--text-muted)] mt-0.5">
+              {t('Tap the category that matches best.', 'பொருந்தும் வகையைத் தட்டவும்.')}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {ALL_CATS.map((key) => {
+              const selected = category === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setCategory(key)}
+                  aria-pressed={selected}
+                  className={`flex flex-col items-start gap-1.5 min-h-[96px] p-4 rounded-[var(--radius-md)] border text-left cursor-pointer transition-colors duration-150 ${
+                    selected
+                      ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
+                      : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-soft)]'
+                  }`}
+                >
+                  <CategoryIcon category={key} size={26} />
+                  <strong className="text-[19px]">
+                    {locale === 'ta' ? CATEGORIES[key].ta : CATEGORIES[key].en}
+                  </strong>
+                  <span className="text-[15px] text-[var(--text-muted)] font-normal">
+                    {locale === 'ta' ? CATEGORY_MEANINGS[key].ta : CATEGORY_MEANINGS[key].en}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="cc-btn cc-btn-primary w-full"
+            onClick={() => setStep(2)}
+          >
+            <span>{t('Next: Choose location', 'அடுத்து: இடம் தேர்வு')}</span>
+          </button>
+        </section>
+      ) : null}
+
+      {/* Step 2: Where */}
+      {step === 2 ? (
+        <section className="cc-card p-5 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="m-0 text-[22px] font-bold">
+                {t('Where is this problem?', 'இந்தப் பிரச்சினை எங்கே உள்ளது?')}
+              </h2>
+              <p className="m-0 text-[16px] text-[var(--text-muted)]">
+                {t(
+                  'Tap the map or drag the pin to the exact spot.',
+                  'வரைபடத்தில் தட்டி அல்லது பின்னை நகர்த்தி சரியான இடத்தைக் குறிக்கவும்.'
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              disabled={locating}
+              onClick={handleUseGps}
+            >
+              <Crosshair size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {locating
+                  ? t('Getting GPS...', 'GPS தேடுகிறது...')
+                  : t('Use my location', 'என் இடத்தைப் பயன்படுத்து')}
+              </span>
+            </button>
+          </div>
+
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-strong)] overflow-hidden">
+            <div
+              ref={mapElRef}
+              className="w-full h-[300px] md:h-[340px]"
+              aria-label={t('Select report location map', 'இடத் தேர்வு வரைபடம்')}
+            />
+          </div>
+
+          <div className="text-[16px] text-[var(--text-muted)] tabular">
+            {wardCheck.ward} · {wardCheck.area} ({lat.toFixed(5)}, {lng.toFixed(5)})
+            {typeof accuracyMeters === 'number'
+              ? ` · ±${Math.round(accuracyMeters)} m`
+              : ` · ${t('Manual pin', 'கையால் குறித்தது')}`}
+          </div>
+
+          {!inWard190Or191 ? (
+            <div className="cc-card-danger p-4 flex flex-col gap-1.5">
+              <strong className="flex items-center gap-2 text-[18px]">
+                <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {t(
+                    'This pin looks outside Ward 190 / 191',
+                    'இந்த பின் வார்டு 190 / 191 எல்லைக்கு வெளியே உள்ளது'
+                  )}
+                </span>
+              </strong>
+              <p className="m-0 text-[16px]">
+                {t(
+                  'PinOor currently focuses on Pallikaranai Wards 190 & 191. Please double-check the pin before submitting.',
+                  'தற்போது பள்ளிக்கரணை வார்டு 190 & 191 மட்டுமே கவனம் செலுத்தப்படுகிறது.'
+                )}
+              </p>
+            </div>
+          ) : null}
+
+          {topDuplicate ? (
+            <div className="cc-card-amber p-4 flex flex-col gap-3">
+              <h3 className="m-0 text-[19px] font-bold flex items-center gap-2">
+                <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {t(
+                    `Similar report exists ${topDuplicate.distanceMeters} m away`,
+                    `${topDuplicate.distanceMeters} மீ தொலைவில் இதே புகார் உள்ளது`
+                  )}
+                </span>
+              </h3>
+              <p className="m-0 text-[17px]">
+                <strong>{topDuplicate.complaint.title}</strong> ({topDuplicate.complaint.votes}{' '}
+                {t('support', 'ஆதரவு')})
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-primary"
+                  onClick={async () => {
+                    const res = await supportPin(topDuplicate.complaint.id);
+                    if (res.ok) {
+                      showToast(t('Supported existing pin.', 'ஏற்கனவே உள்ள புகாருக்கு ஆதரவு அளிக்கப்பட்டது.'));
+                      navigate(`/pins/${encodeURIComponent(topDuplicate.complaint.id)}`);
+                    } else if (res.error) {
+                      showToast(res.error);
+                    }
+                  }}
+                >
+                  <ThumbsUp size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('Support existing pin instead', 'ஏற்கனவே உள்ள புகாருக்கு ஆதரவு')}</span>
+                </button>
+                <Link
+                  to={`/pins/${encodeURIComponent(topDuplicate.complaint.id)}`}
+                  className="cc-btn"
+                >
+                  <span>{t('View pin', 'பின்னைப் பார்')}</span>
+                </Link>
+              </div>
+              <button
+                type="button"
+                aria-pressed={ignoreDuplicate}
+                onClick={() => setIgnoreDuplicate((v) => !v)}
+                className={`cc-btn self-start text-[16px] ${ignoreDuplicate ? 'cc-btn-primary' : ''}`}
+              >
+                <Check size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  {ignoreDuplicate
+                    ? t('Confirmed: this is a different issue', 'உறுதி: இது வேறு பிரச்சினை')
+                    : t('This is a different issue', 'இது வேறு பிரச்சினை')}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap justify-between gap-2 pt-2">
+            <button type="button" className="cc-btn" onClick={() => setStep(1)}>
+              <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('Previous', 'முந்தைய')}</span>
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              disabled={Boolean(topDuplicate && !ignoreDuplicate)}
+              onClick={() => setStep(3)}
+            >
+              <span>{t('Next: Add photo', 'அடுத்து: புகைப்படம்')}</span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Step 3: Photo & Short Note */}
+      {step === 3 ? (
+        <section className="cc-card p-5 flex flex-col gap-4">
+          <h2 className="m-0 text-[22px] font-bold">
+            {t('Add a clear photo', 'தெளிவான புகைப்படம் சேர்க்கவும்')}
+          </h2>
+
+          {photoPreviewUrl && photoBlob ? (
+            <div className="flex flex-col gap-3">
+              <div className="rounded-[var(--radius-md)] border border-[var(--border)] overflow-hidden bg-[var(--surface-soft)]">
+                <img
+                  src={photoPreviewUrl}
+                  alt={t('Selected report photo preview', 'தேர்ந்தெடுத்த புகைப்படம்')}
+                  className="w-full max-h-[320px] object-cover block"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[16px] text-[var(--text-muted)] tabular">
+                  {t(
+                    `Ready (${formatBytesKb(photoBlob.size)}, EXIF stripped)`,
+                    `தயார் (${formatBytesKb(photoBlob.size)}, EXIF நீக்கப்பட்டது)`
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-danger"
+                  onClick={() => {
+                    setPhotoBlob(undefined);
+                    setPhotoPreviewUrl(undefined);
+                    setPhotoFile(undefined);
+                  }}
+                >
+                  <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('Remove photo', 'புகைப்படத்தை நீக்கு')}</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <Dropzone
+              accept={{ 'image/*': ['.jpeg', '.jpg', '.png', '.webp'] }}
+              maxFiles={1}
+              capture="environment"
+              src={photoFile ? [photoFile] : undefined}
+              onDrop={(accepted) => void handlePhotoDrop(accepted)}
+              onError={(err) => setPhotoError(err.message)}
+              disabled={photoBusy}
+              className="border-2 border-dashed border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--text)] min-h-[180px] p-6"
+            >
+              <DropzoneEmptyState>
+                <div className="flex flex-col items-center gap-2 text-center">
+                  <Camera size={34} strokeWidth={1.75} aria-hidden="true" className="text-[var(--primary)]" />
+                  <strong className="text-[19px]">
+                    {photoBusy
+                      ? t('Compressing photo...', 'புகைப்படம் சுருக்கப்படுகிறது...')
+                      : t('Take a photo or choose from phone', 'புகைப்படம் எடுக்கவும் அல்லது தேர்வு செய்யவும்')}
+                  </strong>
+                  <span className="text-[16px] text-[var(--text-muted)]">
+                    {t('Maximum 2 MB · JPEG, PNG, or WebP', 'அதிகபட்சம் 2 MB · JPEG, PNG, WebP')}
+                  </span>
+                  <span className="cc-btn cc-btn-primary mt-1 text-[16px]">
+                    <Upload size={18} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('Choose photo', 'புகைப்படம் தேர்வு')}</span>
+                  </span>
+                </div>
+              </DropzoneEmptyState>
+            </Dropzone>
+          )}
+
+          {photoError ? (
+            <p className="m-0 text-[16px] font-semibold text-[var(--status-open-text)]">
+              {photoError}
+            </p>
+          ) : null}
+
+          <div className="cc-card-teal p-4 flex flex-col gap-1">
+            <strong className="flex items-center gap-2 text-[17px]">
+              <Shield size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('Your privacy is protected', 'உங்கள் தனியுரிமை பாதுகாக்கப்படுகிறது')}</span>
+            </strong>
+            <p className="m-0 text-[16px]">
+              {t(
+                'Location metadata (EXIF/GPS) inside your photo is removed automatically before saving.',
+                'புகைப்படத்தில் உள்ள இடம் சார்ந்த மெட்டாடேட்டா தானாக நீக்கப்படும்.'
+              )}
+            </p>
+          </div>
+
+          {!photoRequired ? (
+            <p className="m-0 text-[16px] text-[var(--text-muted)]">
+              {t(
+                'Photo is optional for Water supply and Power cut reports.',
+                'குடிநீர் மற்றும் மின்வெட்டு புகார்களுக்கு புகைப்படம் கட்டாயமில்லை.'
+              )}
+            </p>
+          ) : null}
+
+          <div>
+            <label htmlFor="report-title" className="block text-[17px] font-bold mb-1.5">
+              {t('Short title', 'சுருக்கமான தலைப்பு')}
+            </label>
+            <input
+              id="report-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="cc-input"
+              placeholder={t(
+                'Example: Deep pothole near Oil Mill bus stop',
+                'உதாரணம்: ஆயில் மில் பேருந்து நிறுத்தம் அருகே குழி'
+              )}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="report-desc" className="block text-[17px] font-bold mb-1.5">
+              {t('Landmark or note (optional)', 'குறிப்பு / அடையாளம் (விருப்பம்)')}
+            </label>
+            <textarea
+              id="report-desc"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="cc-textarea"
+              placeholder={t(
+                'Opposite school gate, blocking left lane.',
+                'பள்ளி வாயில் எதிரே, இடது பக்கம்.'
+              )}
+            />
+          </div>
+
+          <div className="flex flex-wrap justify-between gap-2 pt-2">
+            <button type="button" className="cc-btn" onClick={() => setStep(2)}>
+              <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('Previous', 'முந்தைய')}</span>
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              onClick={() => setStep(4)}
+            >
+              <span>{t('Next: Review & send', 'அடுத்து: சரிபார் & அனுப்பு')}</span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Step 4: Confirm */}
+      {step === 4 ? (
+        <section className="cc-card p-5 flex flex-col gap-4">
+          <h2 className="m-0 text-[22px] font-bold">
+            {t('Check your report before sending', 'அனுப்பும் முன் சரிபார்க்கவும்')}
+          </h2>
+
+          <div className="cc-card-soft p-4 flex flex-col gap-1.5 text-[18px]">
+            <p className="m-0">
+              <strong>{t('Problem:', 'பிரச்சினை:')}</strong>{' '}
+              {locale === 'ta' ? CATEGORIES[category].ta : CATEGORIES[category].en}
+            </p>
+            <p className="m-0">
+              <strong>{t('Title:', 'தலைப்பு:')}</strong>{' '}
+              {title.trim() || `${CATEGORIES[category].en} near ${wardCheck.area || selectedWard.area}`}
+            </p>
+            <p className="m-0">
+              <strong>{t('Ward:', 'வார்டு:')}</strong> {wardCheck.ward} · {wardCheck.area}
+            </p>
+            <p className="m-0">
+              <strong>{t('Photo:', 'புகைப்படம்:')}</strong>{' '}
+              {photoBlob
+                ? t(
+                    `1 photo ready (${formatBytesKb(photoBlob.size)}, EXIF stripped)`,
+                    `1 புகைப்படம் தயார் (${formatBytesKb(photoBlob.size)})`
+                  )
+                : t('No photo attached', 'புகைப்படம் இல்லை')}
+            </p>
+          </div>
+
+          <div className="cc-card p-4 flex flex-col gap-3">
+            <div>
+              <strong className="text-[18px] block">
+                {t('Optional: My details for official filing (stays on this phone ONLY)', 'விருப்பம்: அரசு புகாருக்கான விவரம் (இந்தத் தொலைபேசியில் மட்டுமே)')}
+              </strong>
+              <span className="text-[15px] text-[var(--text-muted)]">
+                {t(
+                  'Never uploaded to PinOor servers. Used only to pre-fill your GCC WhatsApp message.',
+                  'PinOor சேவையகத்தில் சேமிக்கப்படாது.'
+                )}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                value={localName}
+                onChange={(e) => setLocalName(e.target.value)}
+                className="cc-input"
+                aria-label={t('Your name (optional, local only)', 'உங்கள் பெயர் (விருப்பம்)')}
+                placeholder={t('Your name (optional)', 'உங்கள் பெயர் (விருப்பம்)')}
+              />
+              <input
+                type="text"
+                value={localStreet}
+                onChange={(e) => setLocalStreet(e.target.value)}
+                className="cc-input"
+                aria-label={t('Street / landmark (optional, local only)', 'தெரு / அடையாளம் (விருப்பம்)')}
+                placeholder={t('Street / landmark (optional)', 'தெரு / அடையாளம் (விருப்பம்)')}
+              />
+            </div>
+          </div>
+
+          <div className="cc-card-amber p-4 text-[16px]">
+            {t(
+              'No internet right now? Your report is saved safely on this phone as “Waiting to send” and sent automatically when online.',
+              'இணையம் இல்லையா? உங்கள் புகார் “அனுப்ப காத்திருக்கிறது” என தொலைபேசியில் சேமிக்கப்பட்டு பின்னர் தானாக அனுப்பப்படும்.'
+            )}
+          </div>
+
+          <div className="flex flex-wrap justify-between gap-2 pt-2">
+            <button type="button" className="cc-btn" onClick={() => setStep(3)}>
+              <ArrowLeft size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('Edit', 'திருத்து')}</span>
+            </button>
+            <button
+              type="button"
+              className="cc-btn cc-btn-primary"
+              disabled={submitting}
+              onClick={() => void handleSubmit()}
+            >
+              <Check size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {submitting
+                  ? t('Saving...', 'சேமிக்கிறது...')
+                  : t('Send report', 'புகார் அனுப்பு')}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </>
+  );
+}
