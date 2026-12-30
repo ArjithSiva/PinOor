@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://REPLACE_WITH_API_PROJECT.vercel.app/api/$1"
+      "destination": "https://pin-oor.vercel.app/api/$1"
     },
     {
       "source": "/(.*)",
