@@ -147,6 +147,10 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.use(express.json({ limit: '512kb' }));
 
+  app.get('/', (_req, res) => {
+    res.json({ ok: true, service: 'pinoor-api' });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
@@ -506,3 +510,7 @@ export function createApp(deps: AppDependencies = {}) {
 
   return app;
 }
+
+const app = createApp();
+
+export default app;

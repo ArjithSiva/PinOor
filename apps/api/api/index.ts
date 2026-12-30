@@ -1,6 +1,2 @@
-import { createApp } from '../src/app.js';
-
-// Vercel serverless entrypoint
-const app = createApp();
-
-export default app;
+// Vercel serverless entrypoint (reuses initialized Express app from src/app.ts)
+export { default } from '../src/app.js';
