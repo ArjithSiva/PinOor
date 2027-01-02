@@ -18,6 +18,7 @@ export default defineConfig({
         background_color: '#FAF8F4',
         display: 'standalone',
         start_url: '/',
+        scope: '/',
         lang: 'en',
         icons: [
           {
@@ -63,6 +64,18 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src')
+    }
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          'leaflet-vendor': ['leaflet'],
+          'motion-vendor': ['motion', '@formkit/auto-animate'],
+          'ui-vendor': ['@base-ui/react', 'lucide-react', 'class-variance-authority', 'clsx', 'tailwind-merge']
+        }
+      }
     }
   },
   server: {

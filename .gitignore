@@ -17,6 +17,11 @@ dist-ssr/
 !.env.example
 !**/.env.example
 
+# Android signing keystores & properties (NEVER commit)
+*.jks
+*.keystore
+key.properties
+
 # Logs & OS noise
 *.log
 npm-debug.log*

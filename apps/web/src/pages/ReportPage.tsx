@@ -16,6 +16,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Dropzone, DropzoneEmptyState } from '@/components/ui/dropzone';
 import { BackButton } from '@/components/shell/AppShell';
 import { CategoryIcon } from '@/components/common/CategoryIcon';
+import { PortalHandoffSheet } from '@/components/pin/PortalHandoffSheet';
 import { usePinOor } from '@/lib/PinOorContext';
 import { CATEGORIES, CATEGORY_MEANINGS, createReportPinSvg } from '@/lib/pins';
 import { findNearbyDuplicates, formatCaptureMeta } from '@/lib/geo';
@@ -25,10 +26,17 @@ import {
   isPhotoRequiredCategory
 } from '@/lib/photoCompress';
 import { lookupWardFromCoordinates } from '@/lib/wardLookup';
-import { getPaddedWardBounds } from '@/data/southChennaiWards';
-import type { CategoryKey } from '@/types/domain';
+import { SOUTH_CHENNAI_WARDS } from '@/data/southChennaiWards';
+import { escapeHtmlAttr } from '@/lib/utils';
+import type { CategoryKey, Complaint } from '@/types/domain';
 
 const ALL_CATS = Object.keys(CATEGORIES) as CategoryKey[];
+const WARD_190 = SOUTH_CHENNAI_WARDS.find((w) => w.id === 'ward-190')!;
+const WARD_191 = SOUTH_CHENNAI_WARDS.find((w) => w.id === 'ward-191')!;
+const BOTH_WARDS_BOUNDS: [[number, number], [number, number]] = [
+  [12.900, 80.184],
+  [12.970, 80.238]
+];
 
 export default function ReportPage() {
   const {
@@ -66,6 +74,7 @@ export default function ReportPage() {
   // Duplicate override
   const [ignoreDuplicate, setIgnoreDuplicate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submittedPin, setSubmittedPin] = useState<Complaint | null>(null);
 
   // Local-only optional contact details
   const [localName, setLocalName] = useState(myDetails.name);
@@ -94,17 +103,16 @@ export default function ReportPage() {
     }
   }, [accuracyMeters, locationUnverified, selectedWard]);
 
-  // Mount/unmount Step 2 Leaflet map
+  // Mount/unmount Step 2 Leaflet map showing BOTH Ward 190 & Ward 191 boundaries
   useEffect(() => {
     if (step !== 2 || !mapElRef.current) return;
 
-    const bounds = getPaddedWardBounds(selectedWard, 0.011);
     const map = L.map(mapElRef.current, {
-      center: [lat, lng],
-      zoom: 15,
-      minZoom: 13,
+      center: [12.934, 80.210],
+      zoom: 13,
+      minZoom: 12,
       maxZoom: 19,
-      maxBounds: bounds,
+      maxBounds: BOTH_WARDS_BOUNDS,
       maxBoundsViscosity: 0.7,
       zoomControl: true
     });
@@ -115,15 +123,51 @@ export default function ReportPage() {
       noWrap: true
     }).addTo(map);
 
-    const latLngs = selectedWard.polygon.map(([plng, plat]) => [plat, plng] as [number, number]);
-    L.polygon(latLngs, {
-      color: '#0F5257',
-      weight: 2.5,
-      dashArray: '6 5',
-      fillColor: '#0F5257',
-      fillOpacity: 0.05,
-      interactive: false
+    const poly190 = L.polygon(
+      WARD_190.polygon.map(([plng, plat]) => [plat, plng] as [number, number]),
+      {
+        color: '#0F5257',
+        weight: 2.5,
+        dashArray: '6 5',
+        fillColor: '#0F5257',
+        fillOpacity: 0.07,
+        interactive: false
+      }
+    ).addTo(map);
+
+    const poly191 = L.polygon(
+      WARD_191.polygon.map(([plng, plat]) => [plat, plng] as [number, number]),
+      {
+        color: '#9A6300',
+        weight: 2.5,
+        dashArray: '6 5',
+        fillColor: '#F2A93B',
+        fillOpacity: 0.11,
+        interactive: false
+      }
+    ).addTo(map);
+
+    L.marker([12.954, 80.210], {
+      interactive: false,
+      icon: L.divIcon({
+        className: 'pinor-div-icon',
+        html: `<div style="transform:translate(-50%,-50%);background:#FFFFFF;border:1px solid #0F5257;color:#0F5257;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;">${escapeHtmlAttr(t('Ward 190', 'வார்டு 190'))}</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      })
     }).addTo(map);
+
+    L.marker([12.916, 80.210], {
+      interactive: false,
+      icon: L.divIcon({
+        className: 'pinor-div-icon',
+        html: `<div style="transform:translate(-50%,-50%);background:#FFFFFF;border:1px solid #9A6300;color:#5C3D00;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;">${escapeHtmlAttr(t('Ward 191', 'வார்டு 191'))}</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      })
+    }).addTo(map);
+
+    map.fitBounds(poly190.getBounds().extend(poly191.getBounds()), { padding: [20, 20], animate: false });
 
     const pinIcon = L.divIcon({
       className: 'pinor-div-icon',
@@ -162,7 +206,7 @@ export default function ReportPage() {
       pinMarkerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, selectedWard]);
+  }, [step, t]);
 
   useEffect(() => {
     if (pinMarkerRef.current) {
@@ -258,7 +302,7 @@ export default function ReportPage() {
     });
 
     try {
-      await submitReport({
+      const entry = await submitReport({
         title: finalTitle,
         category,
         description: description.trim() || finalTitle,
@@ -270,7 +314,30 @@ export default function ReportPage() {
         photoBlob,
         captureMeta
       });
-      navigate('/my-reports');
+      setSubmittedPin({
+        id: entry.clientRequestId,
+        title: finalTitle,
+        category,
+        department: CATEGORIES[category].department,
+        status: 'open',
+        lat,
+        lng,
+        localBody: wardCheck.localBody,
+        zone: wardCheck.zone,
+        ward: wardCheck.ward,
+        area: wardCheck.area,
+        date: new Date().toISOString().slice(0, 10),
+        ageDays: 0,
+        votes: 1,
+        overdue: false,
+        safetyHazard: category === 'hazard',
+        locationUnverified,
+        photoMode: photoBlob ? 'before' : 'none',
+        captureMeta,
+        evidence: photoPreviewUrl ? [{ kind: 'before', url: photoPreviewUrl, captureMeta }] : undefined,
+        description: description.trim() || finalTitle,
+        events: []
+      });
     } finally {
       setSubmitting(false);
     }
@@ -282,6 +349,35 @@ export default function ReportPage() {
     t('3. Photo', '3. புகைப்படம்'),
     t('4. Confirm', '4. உறுதிப்படுத்து')
   ];
+
+  if (submittedPin) {
+    return (
+      <>
+        <section className="cc-card-teal p-5 md:p-6 flex flex-col gap-3">
+          <h1 className="m-0 text-[26px] md:text-[30px] font-bold flex items-center gap-2 text-[var(--primary)]">
+            <Check size={28} strokeWidth={2.2} aria-hidden="true" />
+            <span>{t('Report saved & queued to send!', 'புகார் சேமிக்கப்பட்டது!')}</span>
+          </h1>
+          <p className="m-0 text-[18px] text-[var(--text)]">
+            {t(
+              'Want official action faster? Use 1 tap below to send this same report to GCC / CMWSSB / TNPDCL with zero re-typing.',
+              'அரசு நடவடிக்கைக்கு, மீண்டும் தட்டச்சு செய்யாமல் கீழே ஒரு தட்டில் அதிகாரப்பூர்வ தளத்தில் அனுப்பவும்.'
+            )}
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Link to="/my-reports" className="cc-btn cc-btn-primary">
+              <span>{t('View My Reports', 'என் புகார்களைப் பார்')}</span>
+            </Link>
+            <Link to="/map" className="cc-btn">
+              <span>{t('Back to Map', 'வரைபடம் செல்')}</span>
+            </Link>
+          </div>
+        </section>
+
+        <PortalHandoffSheet pin={submittedPin} canEditRef={false} compact />
+      </>
+    );
+  }
 
   return (
     <>
@@ -376,14 +472,18 @@ export default function ReportPage() {
               </h2>
               <p className="m-0 text-[16px] text-[var(--text-muted)]">
                 {t(
-                  'Tap the map or drag the pin to the exact spot.',
-                  'வரைபடத்தில் தட்டி அல்லது பின்னை நகர்த்தி சரியான இடத்தைக் குறிக்கவும்.'
+                  'Tap the map or drag the pin. PinOor auto-detects Ward 190 or Ward 191.',
+                  'வரைபடத்தில் தட்டி அல்லது பின்னை நகர்த்தவும். வார்டு தானாக கண்டறியப்படும்.'
                 )}
               </p>
             </div>
+          </div>
+
+          {/* Quick-jump pills */}
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="cc-btn cc-btn-primary"
+              className="cc-btn cc-btn-primary text-[16px] min-h-[44px]"
               disabled={locating}
               onClick={handleUseGps}
             >
@@ -391,43 +491,113 @@ export default function ReportPage() {
               <span>
                 {locating
                   ? t('Getting GPS...', 'GPS தேடுகிறது...')
-                  : t('Use my location', 'என் இடத்தைப் பயன்படுத்து')}
+                  : t('Use My GPS', 'என் GPS')}
               </span>
+            </button>
+            <button
+              type="button"
+              className="cc-btn text-[16px] min-h-[44px]"
+              onClick={() => {
+                setLat(WARD_190.center[0]);
+                setLng(WARD_190.center[1]);
+                setAccuracyMeters(undefined);
+                setLocationUnverified(true);
+                setIgnoreDuplicate(false);
+                mapRef.current?.setView(WARD_190.center, 15, { animate: true });
+              }}
+            >
+              {t('Jump to Ward 190', 'வார்டு 190')}
+            </button>
+            <button
+              type="button"
+              className="cc-btn text-[16px] min-h-[44px]"
+              onClick={() => {
+                setLat(WARD_191.center[0]);
+                setLng(WARD_191.center[1]);
+                setAccuracyMeters(undefined);
+                setLocationUnverified(true);
+                setIgnoreDuplicate(false);
+                mapRef.current?.setView(WARD_191.center, 15, { animate: true });
+              }}
+            >
+              {t('Jump to Ward 191', 'வார்டு 191')}
             </button>
           </div>
 
           <div className="rounded-[var(--radius-md)] border border-[var(--border-strong)] overflow-hidden">
             <div
               ref={mapElRef}
-              className="w-full h-[300px] md:h-[340px]"
+              className="w-full h-[300px] md:h-[360px]"
               aria-label={t('Select report location map', 'இடத் தேர்வு வரைபடம்')}
             />
           </div>
 
-          <div className="text-[16px] text-[var(--text-muted)] tabular">
-            {wardCheck.ward} · {wardCheck.area} ({lat.toFixed(5)}, {lng.toFixed(5)})
-            {typeof accuracyMeters === 'number'
-              ? ` · ±${Math.round(accuracyMeters)} m`
-              : ` · ${t('Manual pin', 'கையால் குறித்தது')}`}
-          </div>
+          {/* Live auto-detected ward confirmation chip */}
+          {inWard190Or191 ? (
+            <div className="cc-card-teal p-3.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-2 font-bold text-[17px] text-[var(--primary)]">
+                <Check size={18} strokeWidth={2} aria-hidden="true" />
+                <span>
+                  {t(
+                    `Detected: ${wardCheck.ward} — ${wardCheck.area}`,
+                    `கண்டறியப்பட்டது: ${wardCheck.id === 'ward-191' ? 'வார்டு 191 — ஜல்லடியன்பேட்டை / பள்ளிக்கரணை' : 'வார்டு 190 — பள்ளிக்கரணை'}`
+                  )}
+                </span>
+              </span>
+              <span className="text-[14px] text-[var(--text-muted)] tabular">
+                {lat.toFixed(5)}, {lng.toFixed(5)}
+                {typeof accuracyMeters === 'number'
+                  ? ` · ±${Math.round(accuracyMeters)} m`
+                  : ` · ${t('Manual pin', 'கையால் குறித்தது')}`}
+              </span>
+            </div>
+          ) : null}
 
           {!inWard190Or191 ? (
-            <div className="cc-card-danger p-4 flex flex-col gap-1.5">
+            <div className="cc-card-danger p-4 flex flex-col gap-2.5">
               <strong className="flex items-center gap-2 text-[18px]">
                 <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
                 <span>
                   {t(
-                    'This pin looks outside Ward 190 / 191',
-                    'இந்த பின் வார்டு 190 / 191 எல்லைக்கு வெளியே உள்ளது'
+                    'This pin is outside Ward 190 & Ward 191',
+                    'இந்த பின் வார்டு 190 & 191 எல்லைக்கு வெளியே உள்ளது'
                   )}
                 </span>
               </strong>
               <p className="m-0 text-[16px]">
                 {t(
-                  'PinOor currently focuses on Pallikaranai Wards 190 & 191. Please double-check the pin before submitting.',
-                  'தற்போது பள்ளிக்கரணை வார்டு 190 & 191 மட்டுமே கவனம் செலுத்தப்படுகிறது.'
+                  'PinOor currently accepts reports inside Pallikaranai Wards 190 & 191. Jump back to either ward below.',
+                  'தற்போது பள்ளிக்கரணை வார்டு 190 & 191-க்குள் மட்டுமே புகார்கள் ஏற்கப்படுகின்றன.'
                 )}
               </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="cc-btn text-[16px] min-h-[44px]"
+                  onClick={() => {
+                    setLat(WARD_190.center[0]);
+                    setLng(WARD_190.center[1]);
+                    setAccuracyMeters(undefined);
+                    setLocationUnverified(true);
+                    mapRef.current?.setView(WARD_190.center, 15, { animate: true });
+                  }}
+                >
+                  {t('Move to Ward 190', 'வார்டு 190-க்கு செல்')}
+                </button>
+                <button
+                  type="button"
+                  className="cc-btn text-[16px] min-h-[44px]"
+                  onClick={() => {
+                    setLat(WARD_191.center[0]);
+                    setLng(WARD_191.center[1]);
+                    setAccuracyMeters(undefined);
+                    setLocationUnverified(true);
+                    mapRef.current?.setView(WARD_191.center, 15, { animate: true });
+                  }}
+                >
+                  {t('Move to Ward 191', 'வார்டு 191-க்கு செல்')}
+                </button>
+              </div>
             </div>
           ) : null}
 

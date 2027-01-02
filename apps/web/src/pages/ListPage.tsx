@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/select';
 import { BackButton } from '@/components/shell/AppShell';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { WardFilterControl } from '@/components/common/WardFilterControl';
 import { usePinOor } from '@/lib/PinOorContext';
 import { CATEGORIES, STATUS_META, createPinSvg } from '@/lib/pins';
 import type { CategoryKey, StatusKey } from '@/types/domain';
@@ -22,6 +23,8 @@ export default function ListPage() {
   const {
     t,
     locale,
+    selectedWardId,
+    selectedWard,
     serverPins,
     archivedPins,
     archiveLoaded,
@@ -49,18 +52,23 @@ export default function ListPage() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return sourceList.filter((item) => {
+      if (selectedWardId !== 'all' && item.ward && item.ward !== selectedWard.ward) return false;
       if (catFilter !== 'all' && item.category !== catFilter) return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (!showArchive && statusFilter === 'all' && item.status === 'rejected') return false;
       if (q) {
-        const hay = [item.id, item.title, item.description, item.area, item.ward, item.officialRef || '']
+        const refText =
+          typeof item.officialRef === 'string'
+            ? item.officialRef
+            : item.officialRef?.referenceId || '';
+        const hay = [item.id, item.title, item.description, item.area, item.ward, refText]
           .join(' ')
           .toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [catFilter, query, showArchive, sourceList, statusFilter]);
+  }, [catFilter, query, selectedWard.ward, selectedWardId, showArchive, sourceList, statusFilter]);
 
   return (
     <>
@@ -88,6 +96,13 @@ export default function ListPage() {
       </div>
 
       <section className="cc-card p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <WardFilterControl />
+          <span className="tabular text-[16px] text-[var(--text-muted)]">
+            {t(`${filtered.length} shown`, `${filtered.length} புகார்கள்`)}
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label htmlFor="list-search" className="block text-[17px] font-bold mb-1.5">

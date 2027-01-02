@@ -49,6 +49,7 @@ export function detectImageMimeFromMagicBytes(buf: Buffer): AllowedImageMime | n
 
 export interface UploadResult {
   url: string;
+  publicId?: string;
   mimeType: AllowedImageMime;
   bytes: number;
 }
@@ -93,14 +94,54 @@ export async function uploadToCloudinary(
     throw new Error(`Cloudinary upload failed (${response.status}): ${errText.slice(0, 120)}`);
   }
 
-  const payload = (await response.json()) as { secure_url?: string };
+  const payload = (await response.json()) as { secure_url?: string; public_id?: string };
   if (!payload.secure_url || !payload.secure_url.startsWith('https://')) {
     throw new Error('Cloudinary did not return a secure HTTPS URL');
   }
 
   return {
     url: payload.secure_url,
+    publicId: typeof payload.public_id === 'string' ? payload.public_id : undefined,
     mimeType,
     bytes: buffer.length
   };
+}
+
+/**
+ * Fail-soft deletion of an uploaded photo from Cloudinary.
+ * Never throws or blocks MongoDB deletion if the asset is missing or Cloudinary is unconfigured.
+ */
+export async function destroyCloudinaryPhoto(publicId?: string): Promise<boolean> {
+  if (!publicId || typeof publicId !== 'string') return false;
+  if (!env.cloudinaryCloudName || !env.cloudinaryApiKey || !env.cloudinaryApiSecret) {
+    return false;
+  }
+  try {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const paramsToSign = `public_id=${publicId}&timestamp=${timestamp}${env.cloudinaryApiSecret}`;
+    const signature = crypto.createHash('sha1').update(paramsToSign).digest('hex');
+
+    const form = new FormData();
+    form.set('public_id', publicId);
+    form.set('api_key', env.cloudinaryApiKey);
+    form.set('timestamp', String(timestamp));
+    form.set('signature', signature);
+
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(env.cloudinaryCloudName)}/image/destroy`;
+    const response = await fetch(endpoint, { method: 'POST', body: form });
+    if (!response.ok) {
+      console.warn(`[pinoor-api] Cloudinary destroy returned ${response.status} for ${publicId}`);
+      return false;
+    }
+    const payload = (await response.json().catch(() => ({}))) as { result?: string };
+    if (payload.result !== 'ok' && payload.result !== 'not found') {
+      console.warn(`[pinoor-api] Cloudinary destroy unexpected result: ${String(payload.result)}`);
+    }
+    return payload.result === 'ok';
+  } catch (err) {
+    console.warn(
+      `[pinoor-api] Cloudinary destroy failed for ${publicId}: ${err instanceof Error ? err.message : 'unknown'}`
+    );
+    return false;
+  }
 }

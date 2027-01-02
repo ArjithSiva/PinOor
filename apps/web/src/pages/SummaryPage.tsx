@@ -1,16 +1,24 @@
 import { BarChart3, Copy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BackButton } from '@/components/shell/AppShell';
+import { WardFilterControl } from '@/components/common/WardFilterControl';
 import { usePinOor } from '@/lib/PinOorContext';
 import { CATEGORIES } from '@/lib/pins';
 import type { CategoryKey } from '@/types/domain';
 
 export default function SummaryPage() {
-  const { t, locale, selectedWard, serverPins, showToast } = usePinOor();
+  const { t, locale, selectedWardId, selectedWard, serverPins, showToast } = usePinOor();
 
-  const wardPins = serverPins.filter(
-    (p) => p.ward === selectedWard.ward || !p.ward
-  );
+  const wardPins =
+    selectedWardId === 'all'
+      ? serverPins
+      : serverPins.filter(
+          (p) => p.ward === selectedWard.ward || !p.ward
+        );
+  const wardHeading =
+    selectedWardId === 'all'
+      ? t('Wards 190 & 191', 'வார்டு 190 & 191')
+      : selectedWard.ward;
 
   const openPins = wardPins.filter(
     (p) => p.status === 'open' || p.status === 'reopened' || p.status === 'under_appeal'
@@ -31,7 +39,7 @@ export default function SummaryPage() {
 
   const copySummary = async () => {
     const lines = [
-      `PinOor Ward Summary — ${selectedWard.shortLabel}`,
+      `PinOor Ward Summary — ${selectedWardId === 'all' ? 'Wards 190 & 191 (Pallikaranai)' : selectedWard.shortLabel}`,
       `Open: ${openPins.length} | In progress: ${inProgressPins.length} | Confirmed (30d): ${confirmedPins.length}`,
       sortedCats.length > 0
         ? `Top categories: ${sortedCats
@@ -56,13 +64,15 @@ export default function SummaryPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="m-0 text-[28px] font-bold">
-          {t('Ward summary', 'வார்டு சுருக்கம்')} · {selectedWard.ward}
+          {t('Ward summary', 'வார்டு சுருக்கம்')} · {wardHeading}
         </h1>
         <button type="button" className="cc-btn cc-btn-primary" onClick={() => void copySummary()}>
           <Copy size={18} strokeWidth={1.75} aria-hidden="true" />
           <span>{t('Copy summary', 'சுருக்கத்தை நகலெடு')}</span>
         </button>
       </div>
+
+      <WardFilterControl />
 
       <p className="m-0 text-[17px] text-[var(--text-muted)]">
         {t(

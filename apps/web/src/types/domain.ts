@@ -66,6 +66,20 @@ export interface ComplaintEvent {
 
 export type LocalBodyKey = 'GCC' | 'STM_PU';
 
+export type OfficialPortalKey =
+  | 'namma_chennai'
+  | 'gcc_pgr'
+  | 'gcc_whatsapp'
+  | 'cmwssb'
+  | 'tnpdcl'
+  | 'cm_helpline';
+
+export interface OfficialRefRecord {
+  portal: OfficialPortalKey;
+  referenceId: string;
+  filedAt: string;
+}
+
 export interface Complaint {
   id: string;
   title: string;
@@ -89,7 +103,7 @@ export interface Complaint {
   isLocalSubmission?: boolean;
   reportedByMe?: boolean;
   reporterDeviceId?: string;
-  officialRef?: string;
+  officialRef?: OfficialRefRecord | string;
   photoMode: PhotoMode;
   captureMeta: string;
   evidence?: Evidence[];

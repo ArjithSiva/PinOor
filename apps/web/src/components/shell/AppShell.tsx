@@ -1,13 +1,7 @@
 import { ArrowLeft, HelpCircle, Home, Inbox, List, Map, Plus } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select';
+import { PwaInstallBanner } from '@/components/common/PwaInstallBanner';
 import { usePinOor } from '@/lib/PinOorContext';
 
 export function BackButton({ to = '/' }: { to?: string }) {
@@ -26,7 +20,7 @@ export function BackButton({ to = '/' }: { to?: string }) {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const { locale, setLocale, t, selectedWardId, setSelectedWardId, outbox, toast, dismissToast } =
+  const { locale, setLocale, t, outbox, toast, dismissToast } =
     usePinOor();
   const location = useLocation();
   const pendingCount = outbox.filter((o) => o.status !== 'confirmed').length;
@@ -69,42 +63,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop & Mobile Header — Plain-text PinOor ONLY (no logo mark) */}
       <header className="sticky top-0 z-[1020] bg-[var(--surface)] border-b border-[var(--border)] print:hidden">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 min-h-[68px] py-2 flex items-center justify-between gap-2 lg:gap-4 flex-nowrap whitespace-nowrap">
-          <div className="flex items-center gap-2.5 lg:gap-3 min-w-0 shrink-0">
+          <div className="flex items-center min-w-0 shrink-0">
             <Link
               to="/"
-              className="text-[24px] font-bold tracking-tight text-[var(--text)] no-underline whitespace-nowrap py-1 shrink-0"
+              className="inline-flex items-center min-h-[48px] px-2 -ml-2 rounded-[8px] text-[24px] font-bold tracking-tight text-[var(--text)] no-underline whitespace-nowrap shrink-0 hover:bg-[var(--surface-soft)] transition-colors duration-150"
             >
               PinOor
             </Link>
-
-            {/* Ward Selector (desktop) */}
-            <div className="hidden lg:block w-[152px] xl:w-[196px] shrink-0">
-              <Select
-                value={selectedWardId}
-                onValueChange={(val) => {
-                  if (val) setSelectedWardId(String(val));
-                }}
-              >
-                <SelectTrigger
-                  aria-label={t('Select ward', 'வார்டு தேர்வு')}
-                  className="min-h-[48px] w-full text-[15px] xl:text-[16px] font-semibold bg-white border border-[#D9D2C5] text-[#1A1F24] rounded-[8px] px-3"
-                >
-                  <SelectValue>
-                    {selectedWardId === 'ward-191'
-                      ? t('Ward 191', 'வார்டு 191')
-                      : t('Ward 190', 'வார்டு 190')}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  <SelectItem value="ward-190">
-                    {t('Ward 190 · Pallikaranai', 'வார்டு 190 · பள்ளிக்கரணை')}
-                  </SelectItem>
-                  <SelectItem value="ward-191">
-                    {t('Ward 191 · Jalladianpet', 'வார்டு 191 · ஜல்லடியன்பேட்டை')}
-                  </SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
           </div>
 
           {/* Desktop Primary Navigation — Locked to 1 row in both EN & தமிழ் */}
@@ -174,6 +139,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         tabIndex={-1}
         className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-28 lg:pb-12 outline-none"
       >
+        <div className="mb-4">
+          <PwaInstallBanner />
+        </div>
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname}

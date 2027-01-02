@@ -1,5 +1,6 @@
 import { Shield } from 'lucide-react';
 import { BackButton } from '@/components/shell/AppShell';
+import { GetAppSection } from '@/components/common/GetAppSection';
 import { usePinOor } from '@/lib/PinOorContext';
 
 export default function AboutPage() {
@@ -75,6 +76,8 @@ export default function AboutPage() {
           )}
         </p>
       </section>
+
+      <GetAppSection />
     </>
   );
 }

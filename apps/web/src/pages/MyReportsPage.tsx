@@ -1,7 +1,9 @@
-import { AlertTriangle, Check, Clock, Info, RefreshCw, Upload } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, Check, Clock, Info, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BackButton } from '@/components/shell/AppShell';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DeletePinDialog } from '@/components/common/DeletePinDialog';
 import { usePinOor } from '@/lib/PinOorContext';
 import { formatBytesKb } from '@/lib/photoCompress';
 
@@ -14,9 +16,26 @@ export default function MyReportsPage() {
     flushOutbox,
     queueLegacyPin,
     queueAllLegacyPins,
+    canDeletePin,
+    deletePin,
     sendingCount,
     syncLabel
   } = usePinOor();
+
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
+    title: string;
+    isQueuedOnly?: boolean;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    await deletePin(pendingDelete.id);
+    setDeleting(false);
+    setPendingDelete(null);
+  };
 
   const mySentPins = serverPins.filter((p) => p.reportedByMe);
   const queuedLegacyIds = new Set(outbox.map((o) => o.legacyLocalId).filter(Boolean));
@@ -100,6 +119,22 @@ export default function MyReportsPage() {
                     {item.lastError}
                   </p>
                 ) : null}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-danger text-[15px] min-h-[44px]"
+                    onClick={() =>
+                      setPendingDelete({
+                        id: item.clientRequestId,
+                        title: item.title,
+                        isQueuedOnly: true
+                      })
+                    }
+                  >
+                    <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('Delete Pin', 'நீக்கு')}</span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -236,12 +271,40 @@ export default function MyReportsPage() {
                     <Info size={18} strokeWidth={1.75} aria-hidden="true" />
                     <span>{t('Open', 'திற')}</span>
                   </Link>
+                  {canDeletePin(pin.id) ? (
+                    <button
+                      type="button"
+                      className="cc-btn cc-btn-danger text-[15px] min-h-[44px]"
+                      onClick={() =>
+                        setPendingDelete({
+                          id: pin.id,
+                          title: pin.title,
+                          isQueuedOnly: false
+                        })
+                      }
+                    >
+                      <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{t('Delete', 'நீக்கு')}</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ))}
           </div>
         )}
       </section>
+
+      <DeletePinDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={pendingDelete?.title || ''}
+        pinId={pendingDelete?.id || ''}
+        isQueuedOnly={pendingDelete?.isQueuedOnly}
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+      />
     </>
   );
 }

@@ -8,6 +8,7 @@ import {
   type CategoryKey,
   type ComplaintDoc,
   type ComplaintEvent,
+  type OfficialRefRecord,
   type PublicComplaint,
   type StatusKey
 } from '../types.js';
@@ -46,6 +47,8 @@ export interface ComplaintRepository {
     id: string,
     patch: { status?: StatusKey; hidden?: boolean; note?: string; officialRef?: string }
   ): Promise<ComplaintDoc | null>;
+  updateOfficialRef(id: string, ref: OfficialRefRecord): Promise<ComplaintDoc | null>;
+  deleteById(id: string): Promise<ComplaintDoc | null>;
 }
 
 export function isResolvedArchived(doc: ComplaintDoc, nowMs = Date.now()): boolean {
@@ -57,17 +60,25 @@ export function isResolvedArchived(doc: ComplaintDoc, nowMs = Date.now()): boole
 }
 
 export function toPublicComplaint(doc: ComplaintDoc, viewerDeviceId?: string, nowMs = Date.now()): PublicComplaint {
-  const { upvoterDeviceIds, reporterDeviceId, flags, location: _loc, ...rest } = doc;
+  const {
+    upvoterDeviceIds,
+    reporterDeviceId,
+    flags,
+    location: _loc,
+    deleteTokenHash: _delHash,
+    photoPublicId: _photoPubId,
+    ...rest
+  } = doc;
   const createdMs = Date.parse(doc.createdAt);
   const ageDays = Number.isNaN(createdMs)
     ? 0
     : Math.max(0, Math.floor((nowMs - createdMs) / (1000 * 60 * 60 * 24)));
   return {
     ...rest,
-    flaggedCount: flags.length,
+    flaggedCount: Array.isArray(flags) ? flags.length : 0,
     ageDays,
     archived: isResolvedArchived(doc, nowMs),
-    hasUpvoted: viewerDeviceId ? upvoterDeviceIds.includes(viewerDeviceId) : false,
+    hasUpvoted: viewerDeviceId && Array.isArray(upvoterDeviceIds) ? upvoterDeviceIds.includes(viewerDeviceId) : false,
     reportedByMe: viewerDeviceId ? reporterDeviceId === viewerDeviceId : false
   };
 }
@@ -101,7 +112,12 @@ export function createMongoRepository(): ComplaintRepository {
         ];
       }
 
-      return col.find(query).sort({ createdAt: -1 }).limit(filter.limit).toArray();
+      return col
+        .find(query)
+        .project<ComplaintDoc>({ deleteTokenHash: 0, photoPublicId: 0 })
+        .sort({ createdAt: -1 })
+        .limit(Math.min(filter.limit, 100))
+        .toArray();
     },
 
     async getById(id) {
@@ -262,6 +278,21 @@ export function createMongoRepository(): ComplaintRepository {
       }
 
       return col.findOneAndUpdate({ id }, update, { returnDocument: 'after' });
+    },
+
+    async updateOfficialRef(id, ref) {
+      const col = await getComplaintsCollection();
+      const now = new Date().toISOString();
+      return col.findOneAndUpdate(
+        { id },
+        { $set: { officialRef: ref, updatedAt: now } },
+        { returnDocument: 'after' }
+      );
+    },
+
+    async deleteById(id) {
+      const col = await getComplaintsCollection();
+      return col.findOneAndDelete({ id });
     }
   };
 }
@@ -396,6 +427,21 @@ export function createMemoryRepository(seed: ComplaintDoc[] = []): ComplaintRepo
           note: patch.note ? `Moderator: ${patch.note}` : `Moderator updated status to ${patch.status}.`
         });
       }
+      return structuredClone(existing);
+    },
+
+    async updateOfficialRef(id, ref) {
+      const existing = store.get(id);
+      if (!existing) return null;
+      existing.officialRef = structuredClone(ref);
+      existing.updatedAt = new Date().toISOString();
+      return structuredClone(existing);
+    },
+
+    async deleteById(id) {
+      const existing = store.get(id);
+      if (!existing) return null;
+      store.delete(id);
       return structuredClone(existing);
     }
   };

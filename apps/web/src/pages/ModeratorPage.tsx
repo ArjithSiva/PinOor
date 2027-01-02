@@ -8,11 +8,13 @@ import {
   Lock,
   LogOut,
   RefreshCw,
-  Shield
+  Shield,
+  Trash2
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { BackButton } from '@/components/shell/AppShell';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DeletePinDialog } from '@/components/common/DeletePinDialog';
 import {
   ApiError,
   fetchModerationQueue,
@@ -30,7 +32,7 @@ import type { StatusKey } from '@/types/domain';
 type QueueFilter = 'all' | 'flagged' | 'appeal';
 
 export default function ModeratorPage() {
-  const { t, locale, refreshNow, showToast } = usePinOor();
+  const { t, locale, refreshNow, deletePin, showToast } = usePinOor();
   const [queueRef] = useAutoAnimate<HTMLDivElement>();
 
   const [sessionState, setSessionState] = useState<'checking' | 'signed_out' | 'signed_in' | 'api_unavailable'>('checking');
@@ -50,6 +52,7 @@ export default function ModeratorPage() {
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmRejectId, setConfirmRejectId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
 
   const loadQueue = useCallback(async () => {
     setQueueLoading(true);
@@ -166,6 +169,17 @@ export default function ModeratorPage() {
       );
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleModDelete = async () => {
+    if (!pendingDelete) return;
+    setBusyId(pendingDelete.id);
+    const res = await deletePin(pendingDelete.id, { isModerator: true });
+    setBusyId(null);
+    setPendingDelete(null);
+    if (res.ok) {
+      await Promise.all([loadQueue(), refreshNow()]);
     }
   };
 
@@ -515,6 +529,15 @@ export default function ModeratorPage() {
                           </button>
                         </div>
                       )}
+                      <button
+                        type="button"
+                        className="cc-btn cc-btn-danger text-[16px]"
+                        disabled={isBusy}
+                        onClick={() => setPendingDelete({ id: item.id, title: item.title })}
+                      >
+                        <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                        <span>{t('Delete Pin', 'நீக்கு')}</span>
+                      </button>
                       <Link
                         to={`/pins/${encodeURIComponent(item.id)}`}
                         className="cc-btn text-[16px] ml-auto"
@@ -530,6 +553,17 @@ export default function ModeratorPage() {
           </div>
         </>
       ) : null}
+
+      <DeletePinDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={pendingDelete?.title || ''}
+        pinId={pendingDelete?.id || ''}
+        busy={Boolean(pendingDelete && busyId === pendingDelete.id)}
+        onConfirm={handleModDelete}
+      />
     </>
   );
 }

@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  Copy,
-  ExternalLink,
   Flag,
-  Phone,
   Share2,
-  ThumbsUp
+  ThumbsUp,
+  Trash2
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { BackButton } from '@/components/shell/AppShell';
 import { StatusBadge } from '@/components/common/StatusBadge';
+import { DeletePinDialog } from '@/components/common/DeletePinDialog';
+import { PortalHandoffSheet } from '@/components/pin/PortalHandoffSheet';
 import {
   Select,
   SelectItem,
@@ -22,17 +22,16 @@ import {
 import { usePinOor } from '@/lib/PinOorContext';
 import { CATEGORIES, createPinSvg, getStatusLabel } from '@/lib/pins';
 import {
-  buildGccWhatsAppHandoffUrl,
   buildWhatsAppShareUrl,
-  formatIssueForClipboard,
-  getPortalChecklistSteps,
   getPortalForIssue,
   getPortalLinks
 } from '@/data/officialPortals';
+import { normalizeOfficialRef } from '@/lib/portalHandoff';
 import { buildIssueShareUrl } from '@/lib/shareLink';
 
 export default function PinDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const {
     t,
     locale,
@@ -41,23 +40,19 @@ export default function PinDetailPage() {
     confirmFixed,
     appealPin,
     flagPin,
-    saveOfficialRef,
-    myDetails,
+    canDeletePin,
+    deletePin,
     showToast
   } = usePinOor();
 
   const pin = id ? getPinById(decodeURIComponent(id)) : undefined;
 
-  const [refInput, setRefInput] = useState(pin?.officialRef || '');
   const [busy, setBusy] = useState(false);
   const [flagOpen, setFlagOpen] = useState(false);
   const [flagReason, setFlagReason] = useState('duplicate');
   const [flagNote, setFlagNote] = useState('');
   const [flagFeedback, setFlagFeedback] = useState<string | null>(null);
-
-  useEffect(() => {
-    setRefInput(pin?.officialRef || '');
-  }, [pin?.id, pin?.officialRef]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   if (!pin) {
     return (
@@ -69,8 +64,8 @@ export default function PinDetailPage() {
           </h1>
           <p className="m-0 text-[18px] text-[var(--text-muted)]">
             {t(
-              'This pin may not be synced yet, or the ID may have changed.',
-              'இந்த புகார் இன்னும் ஒத்திசைக்கப்படாமல் இருக்கலாம்.'
+              'This pin may not be synced yet, or it may have been deleted.',
+              'இந்த புகார் இன்னும் ஒத்திசைக்கப்படாமல் இருக்கலாம் அல்லது நீக்கப்பட்டிருக்கலாம்.'
             )}
           </p>
           <div className="flex flex-wrap gap-2 mt-2">
@@ -90,7 +85,7 @@ export default function PinDetailPage() {
   const portal = getPortalForIssue(pin.category, localBody);
   const portalLinks = getPortalLinks(portal, locale);
   const primaryPortalLink = portalLinks.find((l) => l.primary) || portalLinks[0];
-  const checklistSteps = getPortalChecklistSteps(portal.id, pin.category, pin.ward, locale);
+  const normalizedRef = normalizeOfficialRef(pin.officialRef);
 
   const shareUrl = buildIssueShareUrl(pin);
   const waShareUrl = buildWhatsAppShareUrl({
@@ -104,46 +99,12 @@ export default function PinDetailPage() {
     lng: pin.lng,
     portalName: portal.name[locale],
     portalUrl: primaryPortalLink.url,
-    officialRef: pin.officialRef,
+    officialRef: normalizedRef?.referenceId,
     shareUrl,
     locale
   });
 
-  const gccWaUrl = buildGccWhatsAppHandoffUrl({
-    name: myDetails.name,
-    street: myDetails.street,
-    ward: pin.ward,
-    zone: pin.zone,
-    area: pin.area,
-    categoryLabel: locale === 'ta' ? CATEGORIES[pin.category].ta : CATEGORIES[pin.category].en,
-    title: pin.title,
-    description: pin.description,
-    lat: pin.lat,
-    lng: pin.lng,
-    locale
-  });
-
-  const fullClipboard = formatIssueForClipboard({
-    id: pin.id,
-    category: CATEGORIES[pin.category].en,
-    title: pin.title,
-    area: pin.area,
-    ward: pin.ward,
-    zone: pin.zone,
-    lat: pin.lat,
-    lng: pin.lng,
-    description: pin.description,
-    date: pin.date
-  });
-
-  const copyText = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(t(`${label} copied.`, `${label} நகலெடுக்கப்பட்டது.`));
-    } catch {
-      showToast(t('Could not copy automatically.', 'நகலெடுக்க முடியவில்லை.'));
-    }
-  };
+  const isOwner = Boolean(pin.reportedByMe || canDeletePin(pin.id));
 
   const handleSupport = async () => {
     setBusy(true);
@@ -164,6 +125,16 @@ export default function PinDetailPage() {
     const res = await appealPin(pin.id, 'Issue is still not fixed on site.');
     setBusy(false);
     if (!res.ok && res.error) showToast(res.error);
+  };
+
+  const handleDeleteConfirm = async () => {
+    setBusy(true);
+    const res = await deletePin(pin.id);
+    setBusy(false);
+    setDeleteOpen(false);
+    if (res.ok) {
+      navigate('/my-reports');
+    }
   };
 
   const FLAG_REASONS: Record<string, { en: string; ta: string }> = {
@@ -272,7 +243,7 @@ export default function PinDetailPage() {
           </a>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className={`grid grid-cols-1 ${canDeletePin(pin.id) ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-2.5`}>
           <button
             type="button"
             className="cc-btn"
@@ -304,6 +275,17 @@ export default function PinDetailPage() {
             <Flag size={18} strokeWidth={1.75} aria-hidden="true" />
             <span>{t('Report abuse', 'தவறான புகார்')}</span>
           </button>
+          {canDeletePin(pin.id) ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-danger"
+              disabled={busy}
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{t('Delete Pin', 'புகாரை நீக்கு')}</span>
+            </button>
+          ) : null}
         </div>
 
         {flagFeedback ? (
@@ -384,107 +366,17 @@ export default function PinDetailPage() {
         ) : null}
       </article>
 
-      {/* File Officially Section */}
-      <section className="cc-card p-5 md:p-6 flex flex-col gap-4">
-        <h2 className="m-0 text-[22px] font-bold flex items-center gap-2">
-          <ExternalLink size={22} strokeWidth={1.75} aria-hidden="true" />
-          <span>{t('File officially', 'அதிகாரப்பூர்வமாக புகார் அளி')}</span>
-        </h2>
+      {/* Official Portal Handoff Engine + Ticket Tracking */}
+      <PortalHandoffSheet pin={pin} canEditRef={isOwner} />
 
-        <p className="m-0 text-[17px] text-[var(--text-muted)]">
-          {t(
-            'Save your official ticket number here once filed on the government portal.',
-            'அரசு இணையத்தில் பதிவு செய்த பின் கிடைக்கும் புகார் எண்ணை இங்கு சேமிக்கவும்.'
-          )}
-        </p>
-
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveOfficialRef(pin.id, refInput);
-          }}
-        >
-          <label htmlFor="official-ref-input" className="sr-only">
-            {t('Official Ref #', 'அதிகாரப்பூர்வ எண்')}
-          </label>
-          <input
-            id="official-ref-input"
-            type="text"
-            value={refInput}
-            onChange={(e) => setRefInput(e.target.value)}
-            className="cc-input flex-1 min-w-[220px]"
-            placeholder={t('Official Ref # (e.g. GCC-12345)', 'அதிகாரப்பூர்வ எண்')}
-          />
-          <button type="submit" className="cc-btn cc-btn-primary">
-            <span>{t('Save Ref #', 'எண்ணைச் சேமி')}</span>
-          </button>
-        </form>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <a
-            href={primaryPortalLink.url}
-            target="_blank"
-            rel="noreferrer"
-            className="cc-btn cc-btn-primary"
-          >
-            <ExternalLink size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{portal.name[locale]}</span>
-          </a>
-          <a
-            href={gccWaUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="cc-btn"
-          >
-            <Phone size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('GCC WhatsApp (94450 61913)', 'GCC வாட்ஸ்அப் (94450 61913)')}</span>
-          </a>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="cc-btn text-[16px]"
-            onClick={() =>
-              void copyText(
-                `${pin.ward} · ${pin.area} (${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)})`,
-                t('Street + GPS', 'தெரு + GPS')
-              )
-            }
-          >
-            <Copy size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('Copy street + GPS', 'தெரு + GPS நகல்')}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-btn text-[16px]"
-            onClick={() => void copyText(fullClipboard, t('Full details', 'முழு விவரம்'))}
-          >
-            <Copy size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('Copy full details', 'முழு விவரம் நகல்')}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-btn text-[16px]"
-            onClick={() => void copyText(shareUrl, t('Share link', 'பகிர் இணைப்பு'))}
-          >
-            <Copy size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('Copy share link', 'இணைப்பை நகலெடு')}</span>
-          </button>
-        </div>
-
-        <div className="cc-card-soft p-4 flex flex-col gap-1.5">
-          <strong className="text-[17px]">
-            {t('3-step filing checklist', '3-படி புகார் வழிமுறை')}
-          </strong>
-          <ol className="m-0 pl-5 flex flex-col gap-1 text-[17px]">
-            {checklistSteps.map((step, i) => (
-              <li key={i}>{step}</li>
-            ))}
-          </ol>
-        </div>
-      </section>
+      <DeletePinDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={pin.title}
+        pinId={pin.id}
+        busy={busy}
+        onConfirm={handleDeleteConfirm}
+      />
     </>
   );
 }

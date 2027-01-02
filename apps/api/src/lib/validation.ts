@@ -21,9 +21,34 @@ export const statusSchema = z.enum([
   'rejected'
 ]);
 
+export const officialPortalSchema = z.enum([
+  'namma_chennai',
+  'gcc_pgr',
+  'gcc_whatsapp',
+  'cmwssb',
+  'tnpdcl',
+  'cm_helpline'
+]);
+
+export const officialRefSchema = z
+  .object({
+    portal: officialPortalSchema,
+    referenceId: z.string().trim().min(3, 'Reference ID must be at least 3 characters').max(40),
+    filedAt: z.string().trim().max(40).optional()
+  })
+  .strict();
+
+export const deleteTokenSchema = z
+  .string()
+  .trim()
+  .min(32)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
 export const createComplaintSchema = z
   .object({
     clientRequestId: z.string().trim().min(6).max(80).optional(),
+    deleteToken: deleteTokenSchema.optional(),
     title: z.string().trim().min(3, 'Title must be at least 3 characters').max(140),
     category: categorySchema,
     description: z.string().trim().max(1200).default(''),
@@ -40,11 +65,21 @@ export const createComplaintSchema = z
       .url()
       .refine((u) => u.startsWith('https://'), { message: 'Photo URL must be HTTPS' })
       .optional(),
+    photoPublicId: z.string().trim().min(1).max(200).optional(),
     captureMeta: z.string().trim().max(160).optional(),
-    officialRef: z.string().trim().max(64).optional(),
+    officialRef: z.union([officialRefSchema, z.string().trim().max(64)]).optional(),
     isLegacyMigration: z.boolean().optional()
   })
   .strict();
+
+export const complaintIdSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(64)
+  .regex(/^[A-Za-z0-9_-]+$/);
+
+export const deviceIdQuerySchema = z.string().trim().min(6).max(80).optional();
 
 export const deviceActionSchema = z
   .object({
@@ -96,5 +131,5 @@ export const listQuerySchema = z.object({
     .transform((v) => v === 'true'),
   since: z.string().trim().max(40).optional(),
   deviceId: z.string().trim().max(80).optional(),
-  limit: z.coerce.number().int().min(1).max(200).default(100)
+  limit: z.coerce.number().int().min(1).max(100).default(50)
 });

@@ -37,7 +37,11 @@ export function buildIssueShareUrl(issue: Complaint): string {
   params.set('lng', issue.lng.toFixed(5));
   params.set('cat', issue.category);
   params.set('title', issue.title.trim().slice(0, 110));
-  if (issue.officialRef?.trim()) params.set('ref', issue.officialRef.trim().slice(0, 48));
+  const refStr =
+    typeof issue.officialRef === 'string'
+      ? issue.officialRef.trim()
+      : issue.officialRef?.referenceId?.trim() || '';
+  if (refStr) params.set('ref', refStr.slice(0, 48));
   if (issue.description?.trim()) params.set('desc', issue.description.trim().slice(0, 160));
   return `${origin}?${params.toString()}`;
 }

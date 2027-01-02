@@ -1,4 +1,4 @@
-import type { CategoryKey, Complaint, StatusKey } from '@/types/domain';
+import type { CategoryKey, Complaint, OfficialPortalKey, OfficialRefRecord, StatusKey } from '@/types/domain';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
@@ -58,6 +58,7 @@ export interface ServerComplaintListResponse {
 
 export interface CreateServerComplaintPayload {
   clientRequestId: string;
+  deleteToken?: string;
   title: string;
   category: CategoryKey;
   description: string;
@@ -69,8 +70,9 @@ export interface CreateServerComplaintPayload {
   safetyHazard?: boolean;
   deviceId: string;
   photoUrl?: string;
+  photoPublicId?: string;
   captureMeta?: string;
-  officialRef?: string;
+  officialRef?: OfficialRefRecord | string;
   isLegacyMigration?: boolean;
 }
 
@@ -93,7 +95,9 @@ export async function fetchServerComplaints(opts?: {
   return fetchJson<ServerComplaintListResponse>(`/api/complaints${qs ? `?${qs}` : ''}`);
 }
 
-export async function uploadReportPhoto(blob: Blob): Promise<{ url: string; bytes: number }> {
+export async function uploadReportPhoto(
+  blob: Blob
+): Promise<{ url: string; photoPublicId?: string; bytes: number }> {
   if (blob.size > 2 * 1024 * 1024) {
     throw new ApiError('Photo exceeds the 2 MB upload limit.', 413, 'FILE_TOO_LARGE');
   }
@@ -109,22 +113,70 @@ export async function uploadReportPhoto(blob: Blob): Promise<{ url: string; byte
     ok?: boolean;
     error?: string;
     url?: string;
+    photoUrl?: string;
+    photoPublicId?: string;
     bytes?: number;
   };
-  if (!res.ok || !payload.url) {
+  const resolvedUrl = payload.photoUrl || payload.url;
+  if (!res.ok || !resolvedUrl) {
     throw new ApiError(payload.error || `Upload failed (${res.status})`, res.status);
   }
-  return { url: payload.url, bytes: payload.bytes ?? blob.size };
+  return {
+    url: resolvedUrl,
+    photoPublicId: payload.photoPublicId,
+    bytes: payload.bytes ?? blob.size
+  };
 }
 
 export async function createServerComplaint(
   body: CreateServerComplaintPayload
-): Promise<{ ok: boolean; idempotent?: boolean; item: Complaint }> {
-  return fetchJson<{ ok: boolean; idempotent?: boolean; item: Complaint }>('/api/complaints', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+): Promise<{ ok: boolean; idempotent?: boolean; deleteToken?: string; item: Complaint }> {
+  return fetchJson<{ ok: boolean; idempotent?: boolean; deleteToken?: string; item: Complaint }>(
+    '/api/complaints',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }
+  );
+}
+
+export async function deleteServerComplaint(
+  id: string,
+  deleteToken?: string
+): Promise<{ ok: boolean; deleted: boolean; id: string }> {
+  const headers: Record<string, string> = {};
+  if (deleteToken) {
+    headers['X-Delete-Token'] = deleteToken;
+  }
+  return fetchJson<{ ok: boolean; deleted: boolean; id: string }>(
+    `/api/complaints/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      headers
+    }
+  );
+}
+
+export async function updateServerOfficialRef(
+  id: string,
+  payload: { portal: OfficialPortalKey; referenceId: string; filedAt?: string },
+  deleteToken?: string
+): Promise<{ ok: boolean; item: Complaint }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  if (deleteToken) {
+    headers['X-Delete-Token'] = deleteToken;
+  }
+  return fetchJson<{ ok: boolean; item: Complaint }>(
+    `/api/complaints/${encodeURIComponent(id)}/official-ref`,
+    {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload)
+    }
+  );
 }
 
 export async function toggleServerUpvote(

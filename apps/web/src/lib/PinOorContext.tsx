@@ -1,22 +1,28 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { CategoryKey, Complaint, Locale } from '@/types/domain';
+import type { CategoryKey, Complaint, Locale, OfficialRefRecord } from '@/types/domain';
 import {
   ApiError,
   confirmServerFixed,
+  deleteServerComplaint,
   fetchServerComplaints,
   flagServerComplaint,
   submitServerAppeal,
-  toggleServerUpvote
+  toggleServerUpvote,
+  updateServerOfficialRef
 } from '@/lib/apiClient';
 import {
   cacheServerPins,
+  deleteOutboxReport,
   detectLegacyLocalComplaints,
   flushOutboxQueue,
   getCachedServerPins,
+  getPinDeleteToken,
   listOutboxReports,
-  putOutboxReport,
+  listPinDeleteTokenIds,
   queueLegacyComplaintForMigration,
   queueReportForSync,
+  removeCachedServerPin,
+  removePinDeleteToken,
   type LegacyMigrationCandidate,
   type OutboxReport
 } from '@/lib/syncStore';
@@ -63,12 +69,12 @@ function getOrCreateDeviceId(): string {
   }
 }
 
-function loadLocalOfficialRefs(): Record<string, string> {
+function loadLocalOfficialRefs(): Record<string, OfficialRefRecord | string> {
   try {
     const raw = localStorage.getItem(OFFICIAL_REFS_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, OfficialRefRecord | string>) : {};
   } catch {
     return {};
   }
@@ -101,12 +107,14 @@ export interface SubmitReportInput {
   captureMeta?: string;
 }
 
+export type WardFilterId = 'all' | 'ward-190' | 'ward-191';
+
 interface PinOorContextValue {
   locale: Locale;
   setLocale: (next: Locale) => void;
   t: (en: string, ta: string) => string;
-  selectedWardId: string;
-  setSelectedWardId: (id: string) => void;
+  selectedWardId: WardFilterId;
+  setSelectedWardId: (id: WardFilterId) => void;
   selectedWard: WardPolygonFeature;
   deviceId: string;
   myDetails: MyLocalDetails;
@@ -119,7 +127,8 @@ interface PinOorContextValue {
   archiveLoading: boolean;
   outbox: OutboxReport[];
   legacyCandidates: LegacyMigrationCandidate[];
-  officialRefs: Record<string, string>;
+  officialRefs: Record<string, OfficialRefRecord | string>;
+  ownedTokenIds: Set<string>;
 
   // Sync status
   syncState: SyncStatusKind;
@@ -139,7 +148,13 @@ interface PinOorContextValue {
   confirmFixed: (id: string) => Promise<{ ok: boolean; error?: string }>;
   appealPin: (id: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
   flagPin: (id: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
-  saveOfficialRef: (id: string, ref: string) => void;
+  canDeletePin: (id: string) => boolean;
+  deletePin: (id: string, opts?: { isModerator?: boolean }) => Promise<{ ok: boolean; error?: string }>;
+  saveOfficialRef: (
+    id: string,
+    ref: OfficialRefRecord,
+    opts?: { isModerator?: boolean }
+  ) => Promise<{ ok: boolean; error?: string }>;
   getPinById: (id: string) => Complaint | undefined;
 
   // Toast / undo
@@ -159,18 +174,22 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
-  const [selectedWardId, setSelectedWardIdState] = useState<string>(() => {
+  const [selectedWardId, setSelectedWardIdState] = useState<WardFilterId>(() => {
     try {
       const saved = localStorage.getItem(WARD_KEY);
-      return saved === 'ward-191' ? 'ward-191' : 'ward-190';
+      if (saved === 'ward-190' || saved === 'ward-191' || saved === 'all') return saved;
+      return 'all';
     } catch {
-      return 'ward-190';
+      return 'all';
     }
   });
 
   const deviceId = useMemo(() => getOrCreateDeviceId(), []);
   const [myDetails, setMyDetails] = useState<MyLocalDetails>(() => loadMyLocalDetails());
-  const [officialRefs, setOfficialRefs] = useState<Record<string, string>>(() => loadLocalOfficialRefs());
+  const [officialRefs, setOfficialRefs] = useState<Record<string, OfficialRefRecord | string>>(() =>
+    loadLocalOfficialRefs()
+  );
+  const [ownedTokenIds, setOwnedTokenIds] = useState<Set<string>>(() => new Set());
 
   const [serverPins, setServerPins] = useState<Complaint[]>([]);
   const [archivedPins, setArchivedPins] = useState<Complaint[]>([]);
@@ -189,6 +208,7 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
 
   const toastTimerRef = useRef<number | null>(null);
   const flushTimerRef = useRef<number | null>(null);
+  const flushingRef = useRef<boolean>(false);
   const cancelledIdsRef = useRef<Set<string>>(new Set());
 
   const t = useCallback((en: string, ta: string) => (locale === 'ta' ? ta : en), [locale]);
@@ -207,8 +227,9 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  const setSelectedWardId = useCallback((id: string) => {
-    const valid = id === 'ward-191' ? 'ward-191' : 'ward-190';
+  const setSelectedWardId = useCallback((id: WardFilterId) => {
+    const valid: WardFilterId =
+      id === 'ward-190' || id === 'ward-191' ? id : 'all';
     setSelectedWardIdState(valid);
     try {
       localStorage.setItem(WARD_KEY, valid);
@@ -218,7 +239,10 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const selectedWard = useMemo(
-    () => getWardById(selectedWardId) || SOUTH_CHENNAI_WARDS[0],
+    () =>
+      selectedWardId === 'all'
+        ? SOUTH_CHENNAI_WARDS[0]
+        : getWardById(selectedWardId) || SOUTH_CHENNAI_WARDS[0],
     [selectedWardId]
   );
 
@@ -257,6 +281,11 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const refreshTokenIds = useCallback(async () => {
+    const ids = await listPinDeleteTokenIds();
+    setOwnedTokenIds(new Set(ids));
+  }, []);
 
   const refreshOutboxState = useCallback(async () => {
     const items = await listOutboxReports();
@@ -297,6 +326,7 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
   }, [deviceId]);
 
   const flushOutbox = useCallback(async () => {
+    if (flushingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setIsOnline(false);
       setSyncState('offline');
@@ -306,11 +336,13 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     const pending = current.filter((i) => !cancelledIdsRef.current.has(i.clientRequestId));
     if (pending.length === 0) return;
 
+    flushingRef.current = true;
     setSendingCount(pending.length);
     try {
       const { confirmed, remaining } = await flushOutboxQueue();
       setOutbox(remaining);
       if (confirmed.length > 0) {
+        await refreshTokenIds();
         setServerPins((prev) => {
           const map = new Map(prev.map((p) => [p.id, p]));
           for (const item of confirmed) map.set(item.id, item);
@@ -332,21 +364,24 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setSyncState(navigator.onLine ? 'api_unavailable' : 'offline');
     } finally {
+      flushingRef.current = false;
       setSendingCount(0);
     }
-  }, [showToast, t]);
+  }, [refreshTokenIds, showToast, t]);
 
   // Initial load from IndexedDB cache + legacy detection + server refresh
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [cached, queued] = await Promise.all([
+      const [cached, queued, tokenIds] = await Promise.all([
         getCachedServerPins(),
-        listOutboxReports()
+        listOutboxReports(),
+        listPinDeleteTokenIds()
       ]);
       if (!active) return;
       if (cached.length > 0) setServerPins(cached);
       setOutbox(queued);
+      setOwnedTokenIds(new Set(tokenIds));
       setLegacyCandidates(detectLegacyLocalComplaints());
       await refreshNow();
       if (queued.length > 0) {
@@ -428,23 +463,8 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
               flushTimerRef.current = null;
             }
             void (async () => {
-              // Mark as cancelled by deleting locally ONLY before server flush
-              try {
-                const req = indexedDB.open('pinoor-sync', 1);
-                req.onsuccess = () => {
-                  const db = req.result;
-                  const tx = db.transaction('outbox', 'readwrite');
-                  tx.objectStore('outbox').delete(entry.clientRequestId);
-                  tx.oncomplete = () => {
-                    db.close();
-                    void refreshOutboxState();
-                  };
-                };
-              } catch {
-                // fallback: mark failed
-                await putOutboxReport({ ...entry, status: 'failed', lastError: 'Cancelled' });
-                await refreshOutboxState();
-              }
+              await deleteOutboxReport(entry.clientRequestId);
+              await refreshOutboxState();
             })();
             showToast(t('Report cancelled before sending.', 'புகார் அனுப்பும் முன் ரத்து செய்யப்பட்டது.'));
           }
@@ -568,13 +588,77 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     [deviceId, showToast, t]
   );
 
+  const canDeletePin = useCallback(
+    (id: string) =>
+      ownedTokenIds.has(id) || outbox.some((o) => o.clientRequestId === id),
+    [outbox, ownedTokenIds]
+  );
+
+  const deletePin = useCallback(
+    async (
+      id: string,
+      opts?: { isModerator?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      // Pending local outbox item — remove safely from IndexedDB
+      const outboxMatch = outbox.find((o) => o.clientRequestId === id);
+      if (outboxMatch) {
+        await deleteOutboxReport(id);
+        await refreshOutboxState();
+        showToast(t('Queued report removed from this device.', 'வரிசையில் இருந்த புகார் நீக்கப்பட்டது.'));
+        return { ok: true };
+      }
+
+      const prevPins = serverPins;
+      const prevArchived = archivedPins;
+      const token = await getPinDeleteToken(id);
+
+      // Optimistically remove from view
+      setServerPins((prev) => prev.filter((p) => p.id !== id));
+      setArchivedPins((prev) => prev.filter((p) => p.id !== id));
+
+      try {
+        await deleteServerComplaint(id, opts?.isModerator ? undefined : token);
+        await Promise.all([removeCachedServerPin(id), removePinDeleteToken(id)]);
+        setOwnedTokenIds((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        showToast(t('Pin permanently deleted.', 'புகார் நிரந்தரமாக நீக்கப்பட்டது.'));
+        return { ok: true };
+      } catch (err) {
+        // Rollback UI state on failure
+        setServerPins(prevPins);
+        setArchivedPins(prevArchived);
+        const msg =
+          err instanceof ApiError
+            ? err.message
+            : t('Could not delete pin right now.', 'தற்போது புகாரை நீக்க முடியவில்லை.');
+        showToast(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [archivedPins, outbox, refreshOutboxState, serverPins, showToast, t]
+  );
+
   const saveOfficialRef = useCallback(
-    (id: string, ref: string) => {
-      const cleaned = ref.trim();
+    async (
+      id: string,
+      ref: OfficialRefRecord,
+      opts?: { isModerator?: boolean }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const cleanedRef: OfficialRefRecord = {
+        portal: ref.portal,
+        referenceId: ref.referenceId.trim(),
+        filedAt: ref.filedAt || new Date().toISOString()
+      };
+      if (!cleanedRef.referenceId) {
+        return { ok: false, error: t('Enter a valid ticket number.', 'சரியான புகார் எண்ணை உள்ளிடவும்.') };
+      }
+
+      // Persist locally immediately so it is never lost
       setOfficialRefs((prev) => {
-        const next = { ...prev };
-        if (cleaned) next[id] = cleaned;
-        else delete next[id];
+        const next = { ...prev, [id]: cleanedRef };
         try {
           localStorage.setItem(OFFICIAL_REFS_KEY, JSON.stringify(next));
         } catch {
@@ -582,11 +666,32 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
         }
         return next;
       });
-      showToast(
-        cleaned
-          ? t('Official Ref # saved on this device.', 'அதிகாரப்பூர்வ எண் சேமிக்கப்பட்டது.')
-          : t('Official Ref # cleared.', 'அதிகாரப்பூர்வ எண் நீக்கப்பட்டது.')
-      );
+
+      const token = await getPinDeleteToken(id);
+      if (token || opts?.isModerator) {
+        try {
+          const res = await updateServerOfficialRef(
+            id,
+            cleanedRef,
+            opts?.isModerator ? undefined : token
+          );
+          if (res.ok && res.item) {
+            setServerPins((prev) => prev.map((p) => (p.id === id ? res.item : p)));
+            showToast(t('Official ticket saved.', 'அரசு புகார் எண் சேமிக்கப்பட்டது.'));
+            return { ok: true };
+          }
+        } catch (err) {
+          const msg =
+            err instanceof ApiError
+              ? err.message
+              : t('Saved on this device only (API unavailable).', 'இந்தச் சாதனத்தில் மட்டும் சேமிக்கப்பட்டது.');
+          showToast(msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      showToast(t('Official ticket saved on this device.', 'அரசு புகார் எண் இந்தச் சாதனத்தில் சேமிக்கப்பட்டது.'));
+      return { ok: true };
     },
     [showToast, t]
   );
@@ -646,6 +751,7 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     outbox,
     legacyCandidates,
     officialRefs,
+    ownedTokenIds,
     syncState,
     syncLabel,
     lastSyncedAt,
@@ -661,6 +767,8 @@ export function PinOorProvider({ children }: { children: React.ReactNode }) {
     confirmFixed,
     appealPin,
     flagPin,
+    canDeletePin,
+    deletePin,
     saveOfficialRef,
     getPinById,
     toast,

@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { BackButton } from '@/components/shell/AppShell';
 import { WalkthroughModal } from '@/components/help/WalkthroughModal';
 import { PrintableGuide } from '@/components/help/PrintableGuide';
+import { PwaInstallButton } from '@/components/common/PwaInstallBanner';
+import { GetAppSection } from '@/components/common/GetAppSection';
 import { usePinOor } from '@/lib/PinOorContext';
 
 export default function HelpPage() {
@@ -20,14 +22,17 @@ export default function HelpPage() {
         <h1 className="m-0 text-[28px] md:text-[32px] font-bold">
           {t('Help and guide', 'உதவி & வழிகாட்டி')}
         </h1>
-        <button
-          type="button"
-          className="cc-btn cc-btn-amber"
-          onClick={() => setWalkOpen(true)}
-        >
-          <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span>{t('Replay walkthrough', 'வழிகாட்டியை மீண்டும் பார்')}</span>
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="cc-btn cc-btn-amber"
+            onClick={() => setWalkOpen(true)}
+          >
+            <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
+            <span>{t('Replay walkthrough', 'வழிகாட்டியை மீண்டும் பார்')}</span>
+          </button>
+          <PwaInstallButton />
+        </div>
       </div>
 
       <section className="cc-card-teal p-5 flex flex-col gap-3 print:hidden">
@@ -63,6 +68,8 @@ export default function HelpPage() {
           </Link>
         </div>
       </section>
+
+      <GetAppSection />
 
       <PrintableGuide />
 

@@ -77,14 +77,20 @@ const seed: ComplaintDoc[] = [
   }
 ];
 
+const destroyedPublicIds: string[] = [];
 const app = createApp({
   repo: createMemoryRepository(seed),
   rateLimiter: createMemoryRateLimiter(),
   uploader: async (_buf, mimeType) => ({
     url: 'https://res.cloudinary.com/demo/image/upload/fl_strip_profile/test.png',
+    publicId: 'pinoor/reports/smoke-test-img',
     mimeType,
     bytes: _buf.length
   }),
+  photoDestroyer: async (publicId) => {
+    destroyedPublicIds.push(publicId || '');
+    return true;
+  },
   authConfig: () => ({
     adminEmail: ADMIN_EMAIL,
     adminPasswordHash,
@@ -292,6 +298,138 @@ try {
     assert.equal(queueRes.status, 200);
     const queueBody = (await queueRes.json()) as { ok: boolean; items: unknown[] };
     assert.equal(queueBody.ok, true);
+  });
+
+  // 10. Phase 2: deleteToken, official-ref, DELETE owner & moderator, no Origin (Flutter), no secret leak
+  await check('Phase 2: deleteToken + official-ref + owner DELETE + moderator DELETE + Cloudinary destroy + no leaks', async () => {
+    const appP2 = createApp({
+      repo: createMemoryRepository(),
+      rateLimiter: createMemoryRateLimiter(),
+      photoDestroyer: async (publicId) => {
+        if (publicId) destroyedPublicIds.push(publicId);
+        return true;
+      },
+      authConfig: () => ({
+        adminEmail: ADMIN_EMAIL,
+        adminPasswordHash,
+        sessionSecret: 'smoke-test-secret-key-32-chars-minimum!'
+      }),
+      createLimitPerHour: 20
+    });
+    const srv = http.createServer(appP2);
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+    const a = srv.address();
+    assert(a && typeof a === 'object');
+    const url = `http://127.0.0.1:${a.port}`;
+    try {
+      const clientDeleteToken = 'a'.repeat(64);
+      // No Origin header (simulates Flutter native mobile)
+      const createRes = await fetch(`${url}/api/complaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientRequestId: 'req-p2-owner-01',
+          deleteToken: clientDeleteToken,
+          title: 'Phase 2 test pothole',
+          category: 'pothole',
+          lat: 12.9425,
+          lng: 80.2088,
+          deviceId: 'device-flutter-01',
+          photoUrl: 'https://res.cloudinary.com/demo/image/upload/p2.jpg',
+          photoPublicId: 'pinoor/reports/p2-public-id'
+        })
+      });
+      assert.equal(createRes.status, 201);
+      const createBody = (await createRes.json()) as {
+        deleteToken: string;
+        item: Record<string, unknown> & { id: string };
+      };
+      assert.equal(createBody.deleteToken, clientDeleteToken);
+      assert.equal('deleteTokenHash' in createBody.item, false);
+      assert.equal('photoPublicId' in createBody.item, false);
+      const id1 = createBody.item.id;
+
+      // GET never leaks deleteTokenHash or photoPublicId
+      const getRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}`);
+      assert.equal(getRes.status, 200);
+      const getBody = (await getRes.json()) as { item: Record<string, unknown> };
+      assert.equal('deleteTokenHash' in getBody.item, false);
+      assert.equal('photoPublicId' in getBody.item, false);
+
+      // PATCH official-ref rejects missing/wrong token (401)
+      const badRefRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}/official-ref`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Delete-Token': 'b'.repeat(64) },
+        body: JSON.stringify({ portal: 'gcc_pgr', referenceId: 'GCC-998877' })
+      });
+      assert.equal(badRefRes.status, 401);
+
+      // PATCH official-ref succeeds with valid X-Delete-Token (200)
+      const okRefRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}/official-ref`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Delete-Token': clientDeleteToken },
+        body: JSON.stringify({ portal: 'gcc_pgr', referenceId: 'GCC-998877' })
+      });
+      assert.equal(okRefRes.status, 200);
+      const okRefBody = (await okRefRes.json()) as { item: { officialRef: { portal: string; referenceId: string } } };
+      assert.equal(okRefBody.item.officialRef.portal, 'gcc_pgr');
+      assert.equal(okRefBody.item.officialRef.referenceId, 'GCC-998877');
+
+      // DELETE rejects wrong token (401)
+      const badDelRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}`, {
+        method: 'DELETE',
+        headers: { 'X-Delete-Token': 'b'.repeat(64) }
+      });
+      assert.equal(badDelRes.status, 401);
+
+      // DELETE succeeds with valid X-Delete-Token (200) and destroys Cloudinary photo
+      const okDelRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}`, {
+        method: 'DELETE',
+        headers: { 'X-Delete-Token': clientDeleteToken }
+      });
+      assert.equal(okDelRes.status, 200);
+      const okDelBody = (await okDelRes.json()) as { deleted: boolean; id: string };
+      assert.equal(okDelBody.deleted, true);
+      assert.equal(okDelBody.id, id1);
+      assert(destroyedPublicIds.includes('pinoor/reports/p2-public-id'));
+
+      // Confirm deleted pin returns 404
+      const afterDelRes = await fetch(`${url}/api/complaints/${encodeURIComponent(id1)}`);
+      assert.equal(afterDelRes.status, 404);
+
+      // Create second pin with server-generated deleteToken & delete via moderator cookie + Origin
+      const create2Res = await fetch(`${url}/api/complaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientRequestId: 'req-p2-mod-02',
+          title: 'Mod delete test',
+          category: 'garbage',
+          lat: 12.9225,
+          lng: 80.2102,
+          deviceId: 'device-citizen-02'
+        })
+      });
+      assert.equal(create2Res.status, 201);
+      const create2Body = (await create2Res.json()) as { deleteToken: string; item: { id: string } };
+      assert(typeof create2Body.deleteToken === 'string' && create2Body.deleteToken.length === 64);
+
+      const modLoginRes = await fetch(`${url}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASS })
+      });
+      const cookiePair = (modLoginRes.headers.get('set-cookie') || '').split(';')[0];
+
+      // Valid Origin matches WEB_ORIGIN default (http://localhost:5173)
+      const modDelRes = await fetch(`${url}/api/complaints/${encodeURIComponent(create2Body.item.id)}`, {
+        method: 'DELETE',
+        headers: { Cookie: cookiePair, Origin: 'http://localhost:5173' }
+      });
+      assert.equal(modDelRes.status, 200);
+    } finally {
+      srv.close();
+    }
   });
 
   console.log(`\nAll ${passed} smoke tests passed.`);

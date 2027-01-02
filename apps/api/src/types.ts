@@ -37,6 +37,20 @@ export interface AbuseFlag {
   createdAt: string;
 }
 
+export type OfficialPortalKey =
+  | 'namma_chennai'
+  | 'gcc_pgr'
+  | 'gcc_whatsapp'
+  | 'cmwssb'
+  | 'tnpdcl'
+  | 'cm_helpline';
+
+export interface OfficialRefRecord {
+  portal: OfficialPortalKey;
+  referenceId: string;
+  filedAt: string;
+}
+
 export interface ComplaintDoc {
   id: string;
   clientRequestId?: string;
@@ -66,7 +80,9 @@ export interface ComplaintDoc {
   safetyHazard: boolean;
   locationUnverified: boolean;
   boundaryApproximate?: boolean;
-  officialRef?: string;
+  officialRef?: OfficialRefRecord | string;
+  deleteTokenHash?: string;
+  photoPublicId?: string;
   photoMode: 'before' | 'before_after' | 'none';
   captureMeta: string;
   evidence?: ComplaintEvidence[];
@@ -77,7 +93,11 @@ export interface ComplaintDoc {
   hidden?: boolean;
 }
 
-export interface PublicComplaint extends Omit<ComplaintDoc, 'upvoterDeviceIds' | 'reporterDeviceId' | 'flags' | 'location'> {
+export interface PublicComplaint
+  extends Omit<
+    ComplaintDoc,
+    'upvoterDeviceIds' | 'reporterDeviceId' | 'flags' | 'location' | 'deleteTokenHash' | 'photoPublicId'
+  > {
   flaggedCount: number;
   ageDays: number;
   archived: boolean;

@@ -1,4 +1,4 @@
-import type { CategoryKey, Complaint } from '@/types/domain';
+import type { CategoryKey, Complaint, OfficialRefRecord } from '@/types/domain';
 import {
   ApiError,
   createServerComplaint,
@@ -8,15 +8,27 @@ import {
 import { lookupWardFromCoordinates } from '@/lib/wardLookup';
 
 const DB_NAME = 'pinoor-sync';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_SERVER_PINS = 'server_pins';
 const STORE_OUTBOX = 'outbox';
+const STORE_DELETE_TOKENS = 'pin_delete_tokens';
 const LEGACY_STORAGE_KEY = 'pinoor.localComplaints.v1';
+
+export function generateDeleteToken(): string {
+  const bytes = new Uint8Array(32);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export type OutboxStatus = 'waiting_to_send' | 'sending' | 'failed' | 'confirmed';
 
 export interface OutboxReport {
   clientRequestId: string;
+  deleteToken?: string;
   title: string;
   category: CategoryKey;
   description: string;
@@ -30,7 +42,7 @@ export interface OutboxReport {
   photoBlob?: Blob;
   photoMimeType?: string;
   captureMeta?: string;
-  officialRef?: string;
+  officialRef?: OfficialRefRecord | string;
   isLegacyMigration?: boolean;
   legacyLocalId?: string;
   status: OutboxStatus;
@@ -63,6 +75,9 @@ function openSyncDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_OUTBOX)) {
         db.createObjectStore(STORE_OUTBOX, { keyPath: 'clientRequestId' });
+      }
+      if (!db.objectStoreNames.contains(STORE_DELETE_TOKENS)) {
+        db.createObjectStore(STORE_DELETE_TOKENS, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -109,6 +124,120 @@ export async function getCachedServerPins(): Promise<Complaint[]> {
   }
 }
 
+export async function removeCachedServerPin(id: string): Promise<void> {
+  try {
+    const db = await openSyncDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_SERVER_PINS, 'readwrite');
+      tx.objectStore(STORE_SERVER_PINS).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function savePinDeleteToken(id: string, token: string): Promise<void> {
+  if (!id || !token) return;
+  try {
+    const db = await openSyncDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_DELETE_TOKENS, 'readwrite');
+      tx.objectStore(STORE_DELETE_TOKENS).put({
+        id,
+        token,
+        createdAt: new Date().toISOString()
+      });
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function getPinDeleteToken(id: string): Promise<string | undefined> {
+  if (!id) return undefined;
+  try {
+    const db = await openSyncDb();
+    return await new Promise<string | undefined>((resolve) => {
+      const tx = db.transaction(STORE_DELETE_TOKENS, 'readonly');
+      const req = tx.objectStore(STORE_DELETE_TOKENS).get(id);
+      req.onsuccess = () => {
+        const rec = req.result as { token?: string } | undefined;
+        resolve(typeof rec?.token === 'string' ? rec.token : undefined);
+      };
+      req.onerror = () => resolve(undefined);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export async function removePinDeleteToken(id: string): Promise<void> {
+  if (!id) return;
+  try {
+    const db = await openSyncDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_DELETE_TOKENS, 'readwrite');
+      tx.objectStore(STORE_DELETE_TOKENS).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+export async function listPinDeleteTokenIds(): Promise<string[]> {
+  try {
+    const db = await openSyncDb();
+    return await new Promise<string[]>((resolve) => {
+      const tx = db.transaction(STORE_DELETE_TOKENS, 'readonly');
+      const req = tx.objectStore(STORE_DELETE_TOKENS).getAllKeys();
+      req.onsuccess = () => {
+        resolve(Array.isArray(req.result) ? req.result.map(String) : []);
+      };
+      req.onerror = () => resolve([]);
+      tx.oncomplete = () => db.close();
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function listOutboxReports(): Promise<OutboxReport[]> {
   try {
     const db = await openSyncDb();
@@ -128,6 +257,34 @@ export async function listOutboxReports(): Promise<OutboxReport[]> {
   }
 }
 
+/**
+ * Safe deletion for a user-cancelled report BEFORE it has been sent to the server.
+ * Includes proper error/abort handlers and always closes the IndexedDB handle.
+ */
+export async function deleteOutboxReport(clientRequestId: string): Promise<void> {
+  try {
+    const db = await openSyncDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_OUTBOX, 'readwrite');
+      tx.objectStore(STORE_OUTBOX).delete(clientRequestId);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error || new Error('Failed to remove queued report'));
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error || new Error('Transaction aborted while removing queued report'));
+      };
+    });
+  } catch {
+    // Non-fatal in private browsing / restricted storage modes
+  }
+}
+
 export async function putOutboxReport(entry: OutboxReport): Promise<void> {
   const db = await openSyncDb();
   await new Promise<void>((resolve, reject) => {
@@ -140,6 +297,10 @@ export async function putOutboxReport(entry: OutboxReport): Promise<void> {
     tx.onerror = () => {
       db.close();
       reject(tx.error || new Error('Failed to save outbox entry'));
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error || new Error('Transaction aborted while saving outbox entry'));
     };
   });
 }
@@ -177,7 +338,7 @@ export async function queueReportForSync(input: {
   deviceId: string;
   photoBlob?: Blob;
   captureMeta?: string;
-  officialRef?: string;
+  officialRef?: OfficialRefRecord | string;
   isLegacyMigration?: boolean;
   legacyLocalId?: string;
 }): Promise<OutboxReport> {
@@ -189,6 +350,7 @@ export async function queueReportForSync(input: {
 
   const entry: OutboxReport = {
     clientRequestId,
+    deleteToken: generateDeleteToken(),
     title: input.title.trim(),
     category: input.category,
     description: input.description.trim(),
@@ -227,6 +389,8 @@ export async function flushOutboxQueue(): Promise<{
       continue;
     }
 
+    // Items stuck in 'sending' from a previous closed/crashed tab are safe to retry
+    // because createServerComplaint is idempotent via clientRequestId.
     const sendingEntry: OutboxReport = {
       ...item,
       status: 'sending',
@@ -237,13 +401,17 @@ export async function flushOutboxQueue(): Promise<{
 
     try {
       let photoUrl: string | undefined;
+      let photoPublicId: string | undefined;
       if (item.photoBlob) {
         const uploaded = await uploadReportPhoto(item.photoBlob);
         photoUrl = uploaded.url;
+        photoPublicId = uploaded.photoPublicId;
       }
 
+      const activeDeleteToken = item.deleteToken || generateDeleteToken();
       const res = await createServerComplaint({
         clientRequestId: item.clientRequestId,
+        deleteToken: activeDeleteToken,
         title: item.title,
         category: item.category,
         description: item.description,
@@ -255,12 +423,15 @@ export async function flushOutboxQueue(): Promise<{
         safetyHazard: item.safetyHazard,
         deviceId: item.deviceId,
         photoUrl,
+        photoPublicId,
         captureMeta: item.captureMeta,
         officialRef: item.officialRef,
         isLegacyMigration: item.isLegacyMigration
       });
 
       if (res.ok && res.item?.id) {
+        const tokenToKeep = res.deleteToken || activeDeleteToken;
+        await savePinDeleteToken(res.item.id, tokenToKeep);
         confirmed.push(res.item);
         // Safe to remove ONLY after server returned confirmed ID
         await deleteConfirmedOutboxReport(item.clientRequestId, res.item.id);

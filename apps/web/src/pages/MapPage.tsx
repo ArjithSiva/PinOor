@@ -3,14 +3,24 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, HelpCircle, List, Plus, RefreshCw, RotateCcw } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { WardFilterControl } from '@/components/common/WardFilterControl';
 import { usePinOor } from '@/lib/PinOorContext';
 import { createClusterSvg, createPinSvg } from '@/lib/pins';
-import { getPaddedWardBounds } from '@/data/southChennaiWards';
+import { escapeHtmlAttr } from '@/lib/utils';
+import { SOUTH_CHENNAI_WARDS, getPaddedWardBounds } from '@/data/southChennaiWards';
 import type { Complaint } from '@/types/domain';
 
 type MapClusterItem =
   | { kind: 'single'; pin: Complaint }
   | { kind: 'cluster'; lat: number; lng: number; pins: Complaint[] };
+
+const WARD_190 = SOUTH_CHENNAI_WARDS.find((w) => w.id === 'ward-190')!;
+const WARD_191 = SOUTH_CHENNAI_WARDS.find((w) => w.id === 'ward-191')!;
+
+const COMBINED_BOUNDS: [[number, number], [number, number]] = [
+  [12.900, 80.184],
+  [12.970, 80.238]
+];
 
 function clusterPins(pins: Complaint[], zoom: number): MapClusterItem[] {
   if (zoom >= 16) return pins.map((pin) => ({ kind: 'single', pin }));
@@ -36,21 +46,27 @@ function clusterPins(pins: Complaint[], zoom: number): MapClusterItem[] {
 }
 
 export default function MapPage() {
-  const { t, selectedWard, serverPins, syncLabel, refreshNow, showToast } = usePinOor();
+  const { t, selectedWardId, selectedWard, serverPins, syncLabel, refreshNow, showToast } =
+    usePinOor();
   const navigate = useNavigate();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
-  const wardLayerRef = useRef<L.Polygon | null>(null);
+  const wardLayerRef = useRef<L.LayerGroup | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const gpsLayerRef = useRef<L.LayerGroup | null>(null);
 
-  const [zoom, setZoom] = useState(14);
+  const [zoom, setZoom] = useState(13);
   const [locating, setLocating] = useState(false);
 
   const visiblePins = useMemo(
-    () => serverPins.filter((p) => p.status !== 'rejected'),
-    [serverPins]
+    () =>
+      serverPins.filter((p) => {
+        if (p.status === 'rejected') return false;
+        if (selectedWardId !== 'all' && p.ward && p.ward !== selectedWard.ward) return false;
+        return true;
+      }),
+    [selectedWard.ward, selectedWardId, serverPins]
   );
 
   // Mount Leaflet map safely (React StrictMode compatible)
@@ -58,13 +74,12 @@ export default function MapPage() {
     const el = containerRef.current;
     if (!el) return;
 
-    const bounds = getPaddedWardBounds(selectedWard, 0.011);
     const map = L.map(el, {
-      center: selectedWard.center,
-      zoom: 14,
+      center: [12.934, 80.210],
+      zoom: 13,
       minZoom: 12,
       maxZoom: 19,
-      maxBounds: bounds,
+      maxBounds: COMBINED_BOUNDS,
       maxBoundsViscosity: 0.7,
       zoomControl: true
     });
@@ -75,6 +90,7 @@ export default function MapPage() {
       noWrap: true
     }).addTo(map);
 
+    wardLayerRef.current = L.layerGroup().addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
     gpsLayerRef.current = L.layerGroup().addTo(map);
 
@@ -94,37 +110,80 @@ export default function MapPage() {
       markersLayerRef.current = null;
       gpsLayerRef.current = null;
     };
-    // Intentionally mount once; ward switches handled below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Update ward polygon & bounds when selectedWard changes
+  // Draw BOTH Ward 190 & Ward 191 boundaries, highlighting the active filter and smoothly fitting bounds
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    const wLayer = wardLayerRef.current;
+    if (!map || !wLayer) return;
 
-    if (wardLayerRef.current) {
-      wardLayerRef.current.remove();
+    wLayer.clearLayers();
+
+    const w190Active = selectedWardId === 'all' || selectedWardId === 'ward-190';
+    const w191Active = selectedWardId === 'all' || selectedWardId === 'ward-191';
+
+    const poly190 = L.polygon(
+      WARD_190.polygon.map(([lng, lat]) => [lat, lng] as [number, number]),
+      {
+        color: '#0F5257',
+        weight: w190Active ? 3 : 1.5,
+        dashArray: selectedWardId === 'ward-190' ? undefined : '6 5',
+        fillColor: '#0F5257',
+        fillOpacity: selectedWardId === 'ward-190' ? 0.12 : w190Active ? 0.05 : 0.02,
+        interactive: false
+      }
+    ).addTo(wLayer);
+
+    const poly191 = L.polygon(
+      WARD_191.polygon.map(([lng, lat]) => [lat, lng] as [number, number]),
+      {
+        color: '#9A6300',
+        weight: w191Active ? 3 : 1.5,
+        dashArray: selectedWardId === 'ward-191' ? undefined : '6 5',
+        fillColor: '#F2A93B',
+        fillOpacity: selectedWardId === 'ward-191' ? 0.18 : w191Active ? 0.08 : 0.02,
+        interactive: false
+      }
+    ).addTo(wLayer);
+
+    // Subtle non-intrusive boundary labels
+    L.marker([12.954, 80.210], {
+      interactive: false,
+      icon: L.divIcon({
+        className: 'pinor-div-icon',
+        html: `<div style="transform:translate(-50%,-50%);background:#FFFFFF;border:1px solid #0F5257;color:#0F5257;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;">${escapeHtmlAttr(t('Ward 190', 'வார்டு 190'))}</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      })
+    }).addTo(wLayer);
+
+    L.marker([12.916, 80.210], {
+      interactive: false,
+      icon: L.divIcon({
+        className: 'pinor-div-icon',
+        html: `<div style="transform:translate(-50%,-50%);background:#FFFFFF;border:1px solid #9A6300;color:#5C3D00;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;">${escapeHtmlAttr(t('Ward 191', 'வார்டு 191'))}</div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0]
+      })
+    }).addTo(wLayer);
+
+    map.setMaxBounds(
+      selectedWardId === 'all' ? COMBINED_BOUNDS : getPaddedWardBounds(selectedWard, 0.011)
+    );
+
+    if (selectedWardId === 'ward-190') {
+      map.fitBounds(poly190.getBounds(), { padding: [28, 28], animate: true });
+    } else if (selectedWardId === 'ward-191') {
+      map.fitBounds(poly191.getBounds(), { padding: [28, 28], animate: true });
+    } else {
+      const both = poly190.getBounds().extend(poly191.getBounds());
+      map.fitBounds(both, { padding: [24, 24], animate: true });
     }
-
-    const latLngs = selectedWard.polygon.map(([lng, lat]) => [lat, lng] as [number, number]);
-    const poly = L.polygon(latLngs, {
-      color: '#0F5257',
-      weight: 2.5,
-      dashArray: '6 5',
-      fillColor: '#0F5257',
-      fillOpacity: 0.05,
-      interactive: false
-    }).addTo(map);
-    wardLayerRef.current = poly;
-
-    const padded = getPaddedWardBounds(selectedWard, 0.011);
-    map.setMaxBounds(padded);
-    map.fitBounds(poly.getBounds(), { padding: [24, 24], animate: false });
     map.invalidateSize();
-  }, [selectedWard]);
+  }, [selectedWard, selectedWardId, t]);
 
-  // Render pins & clusters
+  // Render pins & clusters with strict HTML attribute escaping (XSS safe)
   useEffect(() => {
     const map = mapRef.current;
     const layer = markersLayerRef.current;
@@ -137,9 +196,10 @@ export default function MapPage() {
       if (item.kind === 'single') {
         const pin = item.pin;
         const svg = createPinSvg(pin);
+        const safeLabel = escapeHtmlAttr(pin.title);
         const icon = L.divIcon({
           className: 'pinor-div-icon',
-          html: `<button type="button" class="pinor-marker-btn" aria-label="${pin.title}">${svg}</button>`,
+          html: `<button type="button" class="pinor-marker-btn" aria-label="${safeLabel}">${svg}</button>`,
           iconSize: [0, 0],
           iconAnchor: [0, 0]
         });
@@ -148,9 +208,11 @@ export default function MapPage() {
         marker.addTo(layer);
       } else {
         const svg = createClusterSvg(item.pins.length);
-        const clusterLabel = t(
-          `${item.pins.length} reports grouped here — zoom in to view`,
-          `${item.pins.length} புகார்கள் இங்கு குழுவாக உள்ளன — பெரிதாக்கி பார்க்கவும்`
+        const clusterLabel = escapeHtmlAttr(
+          t(
+            `${item.pins.length} reports grouped here — zoom in to view`,
+            `${item.pins.length} புகார்கள் இங்கு குழுவாக உள்ளன — பெரிதாக்கி பார்க்கவும்`
+          )
         );
         const icon = L.divIcon({
           className: 'pinor-div-icon',
@@ -166,13 +228,21 @@ export default function MapPage() {
         marker.addTo(layer);
       }
     }
-  }, [navigate, visiblePins, zoom]);
+  }, [navigate, t, visiblePins, zoom]);
 
   const handleResetView = () => {
     const map = mapRef.current;
-    const poly = wardLayerRef.current;
-    if (map && poly) {
-      map.fitBounds(poly.getBounds(), { padding: [24, 24], animate: true });
+    if (!map) return;
+    if (selectedWardId === 'ward-190') {
+      const b = L.latLngBounds(WARD_190.polygon.map(([lng, lat]) => [lat, lng]));
+      map.fitBounds(b, { padding: [28, 28], animate: true });
+    } else if (selectedWardId === 'ward-191') {
+      const b = L.latLngBounds(WARD_191.polygon.map(([lng, lat]) => [lat, lng]));
+      map.fitBounds(b, { padding: [28, 28], animate: true });
+    } else {
+      const b1 = L.latLngBounds(WARD_190.polygon.map(([lng, lat]) => [lat, lng]));
+      const b2 = L.latLngBounds(WARD_191.polygon.map(([lng, lat]) => [lat, lng]));
+      map.fitBounds(b1.extend(b2), { padding: [24, 24], animate: true });
     }
   };
 
@@ -221,12 +291,17 @@ export default function MapPage() {
     );
   };
 
+  const headingWard =
+    selectedWardId === 'all'
+      ? t('Wards 190 & 191', 'வார்டு 190 & 191')
+      : selectedWard.ward;
+
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="m-0 text-[26px] md:text-[28px] font-bold">
-            {t('Pallikaranai map', 'பள்ளிக்கரணை வரைபடம்')} · {selectedWard.ward}
+            {t('Pallikaranai map', 'பள்ளிக்கரணை வரைபடம்')} · {headingWard}
           </h1>
           <p aria-live="polite" className="m-0 text-[16px] text-[var(--text-muted)]">
             {syncLabel} · {t(`${visiblePins.length} active pins`, `${visiblePins.length} பின்கள்`)}
@@ -243,14 +318,15 @@ export default function MapPage() {
         </button>
       </div>
 
-      {/* Action strip — prominent "What do pins mean?" */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <Link to="/pins-explained" className="cc-btn cc-btn-amber">
-          <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span>{t('What do pins mean?', 'பின்கள் என்றால் என்ன?')}</span>
-        </Link>
+      {/* Ward Filter Segmented Control + Action Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <WardFilterControl />
 
         <div className="flex flex-wrap gap-2">
+          <Link to="/pins-explained" className="cc-btn cc-btn-amber">
+            <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
+            <span>{t('What do pins mean?', 'பின்கள் விளக்கம்')}</span>
+          </Link>
           <button
             type="button"
             className="cc-btn"
@@ -266,7 +342,7 @@ export default function MapPage() {
           </button>
           <Link to="/list" className="cc-btn">
             <List size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>{t('Open list instead', 'பட்டியல் பார்க்க')}</span>
+            <span>{t('List', 'பட்டியல்')}</span>
           </Link>
           <Link to="/report" className="cc-btn cc-btn-primary">
             <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -284,12 +360,29 @@ export default function MapPage() {
         />
       </div>
 
-      <p className="m-0 text-[16px] text-[var(--text-muted)]">
-        {t(
-          'Dashed teal outline shows the approximate ward boundary. OpenStreetMap tiles are not bulk-cached.',
-          'இடைவிட்ட எல்லை தோராய வார்டு எல்லையாகும். வரைபடப் பகுதிகள் மொத்தமாக சேமிக்கப்படுவதில்லை.'
-        )}
-      </p>
+      {/* Clear Ward Boundary Legend */}
+      <div className="flex flex-wrap items-center gap-4 text-[15px] text-[var(--text-muted)]">
+        <span className="inline-flex items-center gap-2 font-semibold text-[#0F5257]">
+          <span
+            aria-hidden="true"
+            className="inline-block w-5 h-3.5 rounded-[3px] border-2 border-[#0F5257] bg-[#0F5257]/10"
+          />
+          {t('Ward 190 · Pallikaranai', 'வார்டு 190 · பள்ளிக்கரணை')}
+        </span>
+        <span className="inline-flex items-center gap-2 font-semibold text-[#5C3D00]">
+          <span
+            aria-hidden="true"
+            className="inline-block w-5 h-3.5 rounded-[3px] border-2 border-[#9A6300] bg-[#F2A93B]/20"
+          />
+          {t('Ward 191 · Jalladianpet / Pallikaranai', 'வார்டு 191 · ஜல்லடியன்பேட்டை / பள்ளிக்கரணை')}
+        </span>
+        <span>
+          {t(
+            'Approximate boundaries until official GCC GeoJSON import.',
+            'அதிகாரப்பூர்வ GCC வரைபடம் வரும் வரை தோராய எல்லைகள்.'
+          )}
+        </span>
+      </div>
     </>
   );
 }

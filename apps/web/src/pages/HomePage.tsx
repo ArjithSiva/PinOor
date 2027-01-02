@@ -2,20 +2,13 @@ import { useState } from 'react';
 import { HelpCircle, List, Map, Phone, Plus, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { WalkthroughModal } from '@/components/help/WalkthroughModal';
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue
-} from '@/components/ui/select';
+import { WardFilterControl } from '@/components/common/WardFilterControl';
 import { usePinOor } from '@/lib/PinOorContext';
 
 export default function HomePage() {
   const {
     t,
     selectedWardId,
-    setSelectedWardId,
     selectedWard,
     serverPins,
     syncLabel,
@@ -24,9 +17,16 @@ export default function HomePage() {
   } = usePinOor();
   const [walkOpen, setWalkOpen] = useState(false);
 
-  const wardPins = serverPins.filter(
-    (p) => p.ward === selectedWard.ward || !p.ward
-  );
+  const wardPins =
+    selectedWardId === 'all'
+      ? serverPins
+      : serverPins.filter(
+          (p) => p.ward === selectedWard.ward || !p.ward
+        );
+  const wardLabel =
+    selectedWardId === 'all'
+      ? t('Wards 190 & 191', 'வார்டு 190 & 191')
+      : selectedWard.ward;
   const openCount = wardPins.filter(
     (p) => p.status === 'open' || p.status === 'reopened' || p.status === 'under_appeal'
   ).length;
@@ -54,38 +54,11 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div className="w-full md:w-[270px] shrink-0">
-            <label
-              htmlFor="home-ward-select"
-              className="block text-[17px] font-bold mb-1.5 text-[var(--text)]"
-            >
-              {t('Your ward', 'உங்கள் வார்டு')}
-            </label>
-            <Select
-              value={selectedWardId}
-              onValueChange={(val) => {
-                if (val) setSelectedWardId(String(val));
-              }}
-            >
-              <SelectTrigger
-                id="home-ward-select"
-                className="min-h-[48px] w-full rounded-[8px] border border-[#D9D2C5] bg-white text-[18px] font-semibold text-[#1A1F24]"
-              >
-                <SelectValue>
-                  {selectedWardId === 'ward-191'
-                    ? t('Ward 191 · Jalladianpet', 'வார்டு 191 · ஜல்லடியன்பேட்டை')
-                    : t('Ward 190 · Pallikaranai', 'வார்டு 190 · பள்ளிக்கரணை')}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="ward-190">
-                  {t('Ward 190 · Pallikaranai', 'வார்டு 190 · பள்ளிக்கரணை')}
-                </SelectItem>
-                <SelectItem value="ward-191">
-                  {t('Ward 191 · Jalladianpet', 'வார்டு 191 · ஜல்லடியன்பேட்டை')}
-                </SelectItem>
-              </SelectPopup>
-            </Select>
+          <div className="shrink-0">
+            <span className="block text-[16px] font-bold mb-1.5 text-[var(--text)]">
+              {t('Filter by ward', 'வார்டு தேர்வு')}
+            </span>
+            <WardFilterControl />
           </div>
         </div>
 
@@ -128,28 +101,28 @@ export default function HomePage() {
           <strong className="tabular text-[30px] leading-tight text-[var(--status-open-text)]">
             {openCount}
           </strong>
-          <span className="text-[15px] text-[var(--text-muted)]">{selectedWard.ward}</span>
+          <span className="text-[15px] text-[var(--text-muted)]">{wardLabel}</span>
         </div>
         <div className="cc-card p-4 flex flex-col gap-1">
           <span className="text-[16px] text-[var(--text-muted)]">{t('In progress', 'நடைபெறுபவை')}</span>
           <strong className="tabular text-[30px] leading-tight text-[var(--status-progress-text)]">
             {inProgressCount}
           </strong>
-          <span className="text-[15px] text-[var(--text-muted)]">{selectedWard.ward}</span>
+          <span className="text-[15px] text-[var(--text-muted)]">{wardLabel}</span>
         </div>
         <div className="cc-card p-4 flex flex-col gap-1">
           <span className="text-[16px] text-[var(--text-muted)]">{t('Needs check', 'உறுதிப்படுத்தல்')}</span>
           <strong className="tabular text-[30px] leading-tight text-[var(--status-confirm-text)]">
             {needsCheckCount}
           </strong>
-          <span className="text-[15px] text-[var(--text-muted)]">{selectedWard.ward}</span>
+          <span className="text-[15px] text-[var(--text-muted)]">{wardLabel}</span>
         </div>
         <div className="cc-card p-4 flex flex-col gap-1">
           <span className="text-[16px] text-[var(--text-muted)]">{t('Fixed (30d)', 'தீர்க்கப்பட்டது')}</span>
           <strong className="tabular text-[30px] leading-tight text-[var(--primary)]">
             {confirmedCount}
           </strong>
-          <span className="text-[15px] text-[var(--text-muted)]">{selectedWard.ward}</span>
+          <span className="text-[15px] text-[var(--text-muted)]">{wardLabel}</span>
         </div>
       </section>
 

@@ -11,27 +11,34 @@ import {
 } from './db/repository.js';
 import {
   appealSchema,
+  complaintIdSchema,
   createComplaintSchema,
   deviceActionSchema,
+  deviceIdQuerySchema,
   flagSchema,
   listQuerySchema,
   loginSchema,
-  moderateComplaintSchema
+  moderateComplaintSchema,
+  officialRefSchema
 } from './lib/validation.js';
 import { findAllowedWard } from './lib/wardBoundary.js';
 import {
   MAX_UPLOAD_BYTES,
+  destroyCloudinaryPhoto,
   detectImageMimeFromMagicBytes,
   uploadToCloudinary,
   type PhotoUploader
 } from './lib/media.js';
 import {
+  SESSION_COOKIE_NAME,
   clearSessionCookie,
   createSessionToken,
   getAuthConfig,
+  parseCookieHeader,
   requireModerator,
   setSessionCookie,
   verifyModeratorCredentials,
+  verifySessionToken,
   type AuthConfig
 } from './lib/auth.js';
 import { CATEGORY_DEPARTMENTS, type ComplaintDoc } from './types.js';
@@ -40,9 +47,23 @@ export interface AppDependencies {
   repo?: ComplaintRepository;
   rateLimiter?: RateLimiter;
   uploader?: PhotoUploader;
+  photoDestroyer?: (publicId?: string) => Promise<boolean>;
   authConfig?: () => AuthConfig;
   createLimitPerHour?: number;
   uploadLimitPerHour?: number;
+}
+
+function hashDeleteToken(token: string): string {
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}
+
+function verifyDeleteToken(providedToken: string, storedHash: string): boolean {
+  if (!providedToken || !storedHash) return false;
+  const computed = hashDeleteToken(providedToken);
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(storedHash, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function getClientIp(req: express.Request): string {
@@ -58,6 +79,7 @@ export function createApp(deps: AppDependencies = {}) {
   const repo = deps.repo ?? createMongoRepository();
   const rateLimiter = deps.rateLimiter ?? createDefaultRateLimiter();
   const uploader = deps.uploader ?? uploadToCloudinary;
+  const photoDestroyer = deps.photoDestroyer ?? destroyCloudinaryPhoto;
   const authConfig = deps.authConfig ?? getAuthConfig;
   const createLimitPerHour = deps.createLimitPerHour ?? 20;
   const uploadLimitPerHour = deps.uploadLimitPerHour ?? 25;
@@ -80,11 +102,79 @@ export function createApp(deps: AppDependencies = {}) {
     })
   );
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=()');
+    if (env.nodeEnv === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+    }
+    if (
+      req.path.startsWith('/api/auth/') ||
+      req.path.startsWith('/api/moderation/') ||
+      (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS')
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     next();
   });
+
+  // Helper to validate CSRF Origin/Referer for cookie-authenticated routes
+  function isCsrfOriginAllowed(req: express.Request): boolean {
+    const originHeader = req.headers.origin;
+    const refererHeader = req.headers.referer;
+    const candidateRaw =
+      typeof originHeader === 'string' && originHeader.length > 0
+        ? originHeader
+        : typeof refererHeader === 'string' && refererHeader.length > 0
+          ? refererHeader
+          : '';
+    if (!candidateRaw) {
+      return true;
+    }
+    try {
+      const candidateOrigin = new URL(candidateRaw).origin;
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+      const selfOrigin =
+        typeof host === 'string' && host.length > 0
+          ? `${String(proto).split(',')[0].trim()}://${host.split(',')[0].trim()}`
+          : '';
+      return allowedOrigins.includes(candidateOrigin) || Boolean(selfOrigin && candidateOrigin === selfOrigin);
+    } catch {
+      return false;
+    }
+  }
+
+  // CSRF defense for cookie-authenticated state-changing routes (SameSite=Lax defense-in-depth).
+  const verifyCsrfOrigin: express.RequestHandler = (req, res, next) => {
+    if (isCsrfOriginAllowed(req)) {
+      next();
+      return;
+    }
+    res.status(403).json({ ok: false, error: 'Cross-site request blocked.' });
+  };
+
+  function isAuthorizedOwnerOrModerator(req: express.Request, storedDeleteTokenHash?: string): 'owner' | 'moderator' | 'csrf_blocked' | null {
+    const headerToken = req.headers['x-delete-token'];
+    if (typeof headerToken === 'string' && headerToken.trim().length >= 32 && storedDeleteTokenHash) {
+      if (verifyDeleteToken(headerToken.trim(), storedDeleteTokenHash)) {
+        return 'owner';
+      }
+    }
+    const config = authConfig();
+    if (config.sessionSecret) {
+      const cookies = parseCookieHeader(req.headers.cookie);
+      const token = cookies[SESSION_COOKIE_NAME];
+      const session = token ? verifySessionToken(token, config.sessionSecret) : null;
+      if (session) {
+        if (!isCsrfOriginAllowed(req)) return 'csrf_blocked';
+        return 'moderator';
+      }
+    }
+    return null;
+  }
 
   // Upload endpoint accepts raw image bytes up to MAX_UPLOAD_BYTES + 1 byte check (413 above 2 MB)
   app.post(
@@ -128,6 +218,8 @@ export function createApp(deps: AppDependencies = {}) {
         res.status(201).json({
           ok: true,
           url: result.url,
+          photoUrl: result.url,
+          photoPublicId: result.publicId,
           mimeType: result.mimeType,
           bytes: result.bytes
         });
@@ -183,12 +275,18 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.get('/api/complaints/:id', async (req, res, next) => {
     try {
-      const doc = await repo.getById(String(req.params.id));
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID' });
+        return;
+      }
+      const doc = await repo.getById(idParsed.data);
       if (!doc || doc.hidden) {
         res.status(404).json({ ok: false, error: 'Complaint not found' });
         return;
       }
-      const deviceId = typeof req.query.deviceId === 'string' ? req.query.deviceId : undefined;
+      const devParsed = deviceIdQuerySchema.safeParse(req.query.deviceId);
+      const deviceId = devParsed.success ? devParsed.data : undefined;
       res.json({ ok: true, item: toPublicComplaint(doc, deviceId) });
     } catch (err) {
       next(err);
@@ -256,9 +354,11 @@ export function createApp(deps: AppDependencies = {}) {
 
       const now = new Date().toISOString();
       const todayIso = now.slice(0, 10);
+      const plainDeleteToken = input.deleteToken ?? crypto.randomBytes(32).toString('hex');
       const doc: ComplaintDoc = {
         id: generateComplaintId(),
         clientRequestId: input.clientRequestId,
+        deleteTokenHash: hashDeleteToken(plainDeleteToken),
         title: input.title,
         category: input.category,
         department: CATEGORY_DEPARTMENTS[input.category],
@@ -282,7 +382,16 @@ export function createApp(deps: AppDependencies = {}) {
         safetyHazard: Boolean(input.safetyHazard || input.category === 'hazard'),
         locationUnverified: input.locationUnverified,
         boundaryApproximate: true,
-        officialRef: input.officialRef,
+        officialRef: input.officialRef
+          ? typeof input.officialRef === 'string'
+            ? input.officialRef
+            : {
+                portal: input.officialRef.portal,
+                referenceId: input.officialRef.referenceId,
+                filedAt: input.officialRef.filedAt || now
+              }
+          : undefined,
+        photoPublicId: input.photoPublicId,
         photoMode: input.photoUrl ? 'before' : 'none',
         captureMeta:
           input.captureMeta || (input.photoUrl ? 'Photo attached (metadata stripped)' : 'No photo attached'),
@@ -305,6 +414,7 @@ export function createApp(deps: AppDependencies = {}) {
       await repo.create(doc);
       res.status(201).json({
         ok: true,
+        deleteToken: plainDeleteToken,
         item: toPublicComplaint(doc, input.deviceId)
       });
     } catch (err) {
@@ -320,12 +430,17 @@ export function createApp(deps: AppDependencies = {}) {
         res.status(429).json({ ok: false, error: 'Too many requests.' });
         return;
       }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
       const parsed = deviceActionSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ ok: false, error: 'Valid deviceId required.' });
         return;
       }
-      const result = await repo.toggleUpvote(String(req.params.id), parsed.data.deviceId);
+      const result = await repo.toggleUpvote(idParsed.data, parsed.data.deviceId);
       if (result === null) {
         res.status(404).json({ ok: false, error: 'Complaint not found' });
         return;
@@ -346,12 +461,23 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.post('/api/complaints/:id/confirm', async (req, res, next) => {
     try {
+      const ip = getClientIp(req);
+      const rl = await rateLimiter.check(`confirm:${ip}`, 30, 3600);
+      if (!rl.allowed) {
+        res.status(429).json({ ok: false, error: 'Too many requests.' });
+        return;
+      }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
       const parsed = deviceActionSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ ok: false, error: 'Valid deviceId required.' });
         return;
       }
-      const result = await repo.confirmFixed(String(req.params.id), parsed.data.deviceId);
+      const result = await repo.confirmFixed(idParsed.data, parsed.data.deviceId);
       if (result === null) {
         res.status(404).json({ ok: false, error: 'Complaint not found' });
         return;
@@ -368,12 +494,23 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.post('/api/complaints/:id/appeal', async (req, res, next) => {
     try {
+      const ip = getClientIp(req);
+      const rl = await rateLimiter.check(`appeal:${ip}`, 20, 3600);
+      if (!rl.allowed) {
+        res.status(429).json({ ok: false, error: 'Too many requests.' });
+        return;
+      }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
       const parsed = appealSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ ok: false, error: 'Valid deviceId and reason required.' });
         return;
       }
-      const updated = await repo.submitAppeal(String(req.params.id), parsed.data.deviceId, parsed.data.reason);
+      const updated = await repo.submitAppeal(idParsed.data, parsed.data.deviceId, parsed.data.reason);
       if (!updated) {
         res.status(404).json({ ok: false, error: 'Complaint not found' });
         return;
@@ -392,12 +529,17 @@ export function createApp(deps: AppDependencies = {}) {
         res.status(429).json({ ok: false, error: 'Too many flag reports.' });
         return;
       }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
       const parsed = flagSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ ok: false, error: 'Valid deviceId and reason required.' });
         return;
       }
-      const updated = await repo.addFlag(String(req.params.id), {
+      const updated = await repo.addFlag(idParsed.data, {
         id: crypto.randomUUID(),
         deviceId: parsed.data.deviceId,
         reason: parsed.data.reason,
@@ -408,6 +550,92 @@ export function createApp(deps: AppDependencies = {}) {
         return;
       }
       res.status(201).json({ ok: true, flaggedCount: updated.flags.length });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Update official portal docket/ticket number (Owner X-Delete-Token OR Moderator cookie + CSRF)
+  app.patch('/api/complaints/:id/official-ref', async (req, res, next) => {
+    try {
+      const ip = getClientIp(req);
+      const rl = await rateLimiter.check(`officialref:${ip}`, 30, 3600);
+      if (!rl.allowed) {
+        res.status(429).json({ ok: false, error: 'Too many requests.' });
+        return;
+      }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
+      const parsed = officialRefSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid official ticket details.', issues: parsed.error.issues });
+        return;
+      }
+      const existing = await repo.getById(idParsed.data);
+      if (!existing) {
+        res.status(404).json({ ok: false, error: 'Complaint not found' });
+        return;
+      }
+      const authResult = isAuthorizedOwnerOrModerator(req, existing.deleteTokenHash);
+      if (authResult === 'csrf_blocked') {
+        res.status(403).json({ ok: false, error: 'Cross-site request blocked.' });
+        return;
+      }
+      if (!authResult) {
+        res.status(401).json({ ok: false, error: 'Valid delete token or moderator sign-in required.' });
+        return;
+      }
+      const updated = await repo.updateOfficialRef(idParsed.data, {
+        portal: parsed.data.portal,
+        referenceId: parsed.data.referenceId,
+        filedAt: parsed.data.filedAt || new Date().toISOString()
+      });
+      if (!updated) {
+        res.status(404).json({ ok: false, error: 'Complaint not found' });
+        return;
+      }
+      res.json({ ok: true, item: toPublicComplaint(updated) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Delete pin (Owner X-Delete-Token OR Moderator cookie + CSRF) + fail-soft Cloudinary cleanup
+  app.delete('/api/complaints/:id', async (req, res, next) => {
+    try {
+      const ip = getClientIp(req);
+      const rl = await rateLimiter.check(`delete:${ip}`, 20, 3600);
+      if (!rl.allowed) {
+        res.status(429).json({ ok: false, error: 'Too many delete requests.' });
+        return;
+      }
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
+      const existing = await repo.getById(idParsed.data);
+      if (!existing) {
+        res.status(404).json({ ok: false, error: 'Complaint not found' });
+        return;
+      }
+      const authResult = isAuthorizedOwnerOrModerator(req, existing.deleteTokenHash);
+      if (authResult === 'csrf_blocked') {
+        res.status(403).json({ ok: false, error: 'Cross-site request blocked.' });
+        return;
+      }
+      if (!authResult) {
+        res.status(401).json({ ok: false, error: 'Valid delete token or moderator sign-in required.' });
+        return;
+      }
+      await repo.deleteById(idParsed.data);
+      if (existing.photoPublicId) {
+        await photoDestroyer(existing.photoPublicId);
+      }
+      res.json({ ok: true, deleted: true, id: idParsed.data });
     } catch (err) {
       next(err);
     }
@@ -441,7 +669,7 @@ export function createApp(deps: AppDependencies = {}) {
     }
   });
 
-  app.post('/api/auth/logout', (_req, res) => {
+  app.post('/api/auth/logout', verifyCsrfOrigin, (_req, res) => {
     clearSessionCookie(res);
     res.json({ ok: true });
   });
@@ -468,14 +696,19 @@ export function createApp(deps: AppDependencies = {}) {
     }
   });
 
-  app.patch('/api/moderation/:id', guard, async (req, res, next) => {
+  app.patch('/api/moderation/:id', verifyCsrfOrigin, guard, async (req, res, next) => {
     try {
+      const idParsed = complaintIdSchema.safeParse(req.params.id);
+      if (!idParsed.success) {
+        res.status(400).json({ ok: false, error: 'Invalid complaint ID.' });
+        return;
+      }
       const parsed = moderateComplaintSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ ok: false, error: 'Invalid moderation update', issues: parsed.error.issues });
         return;
       }
-      const updated = await repo.moderate(String(req.params.id), parsed.data);
+      const updated = await repo.moderate(idParsed.data, parsed.data);
       if (!updated) {
         res.status(404).json({ ok: false, error: 'Complaint not found' });
         return;
